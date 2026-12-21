@@ -1,0 +1,15 @@
+@import "tailwindcss";
+
+body {
+  color: #113e32;
+  background: #eff2e8;
+  font-family: system-ui, sans-serif;
+}
+
+.pitch {
+  position: relative;
+  color: white;
+  background: #113e32;
+}
+
+.pitch span { color: #d4ff78; }
