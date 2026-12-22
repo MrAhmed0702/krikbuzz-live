@@ -4,6 +4,19 @@
 
 Vite serves a React client and a local Cloudflare Worker at the same origin. The repository has one root package.json. A single request verifies the client and server connection. No external database, AI model or Cloudflare account participates in this path.
 
+## Initial deployment — 22 December 2026
+
+- Hosting platform — Cloudflare Workers
+- Frontend — React and Vite static assets
+- Backend — Cloudflare Worker
+- Deployment tool — Wrangler 4.176.2
+- Deployment strategy — Manual deployment
+- Public endpoint — GET /api/health
+
+The frontend and backend share one origin.
+Persistent storage, match coordination, WebSockets
+and AI integration remain under development.
+
 ```mermaid
 sequenceDiagram
     participant Page as React page
@@ -23,7 +36,12 @@ The client entry is `client/src/main.jsx`. Its HTML shell and Vite config sit at
 
 ## Proposed match architecture
 
-The following design is planned. Deployment, WebSockets, the simulator, database and AI bindings still need implementation and verification.
+The frontend and health endpoint are deployed on Cloudflare Workers.
+
+The following match architecture is proposed for subsequent
+implementation. Durable Objects, WebSockets, the simulator,
+SQLite storage and AI bindings still require implementation
+and production verification.
 
 ## How a delivery reaches a fan
 
