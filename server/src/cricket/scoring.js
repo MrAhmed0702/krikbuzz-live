@@ -1,5 +1,5 @@
-const BALLS_PER_OVER = 6;
-const MAX_WICKETS = 10;
+export const BALLS_PER_OVER = 6;
+export const MAX_WICKETS = 10;
 
 export function createScore(lastSeq = 0) {
   if (!Number.isSafeInteger(lastSeq) || lastSeq < 0) {

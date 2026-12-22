@@ -7,7 +7,7 @@ Krikbuzz Live is a mobile cricket match centre for fans who lose connection mid-
 **Project status · 23 December 2026**
 
 - **Deployed on 22 December.** The React page checks the Cloudflare Worker and displays **API connected** when the health request succeeds.
-- **Tested locally.** The [scoring engine](server/src/cricket/scoring.js) calculates scores and replays ordered deliveries in memory. The deployed build covers the connection check only.
+- **Tested locally.** The [scoring engine](server/src/cricket/scoring.js) and [match controller](server/src/cricket/match.js) process supplied deliveries, manage two innings and replay events in memory. The deployed build covers the connection check only.
 - **Next integration step.** Store deliveries and their resulting scores together, then verify that a reconnecting viewer reaches the same score as a continuously connected viewer.
 
 ## Setup
@@ -28,10 +28,11 @@ The local app and automated tests need no Cloudflare account, database, API key 
 
 `npm test` runs Vitest. `npm run build` builds the React client and Worker. `npm run check` runs the tests first and starts the build only if they pass.
 
-At [d0bf8a9](https://github.com/MrAhmed0702/krikbuzz-live/commit/d0bf8a976620297c4f4b47797052a1a5fc8d8e9d), **155 tests passed** and both builds succeeded locally.
+The local match-controller revision passed **178 tests** and both builds.
 
 | Test suite | Passed | What it checks |
 |---|---:|---|
+| [Match lifecycle](tests/match.test.js) | 23 | Innings changes, chases, results, cycle restarts and replay |
 | [Scoring](tests/scoring.test.js) | 140 | Runs, extras, wickets, event order, input validation, immutability, formatting and replay |
 | [Health](tests/health.test.js) | 3 | HTTP 200 with the expected JSON, 405 for POST and 404 for an unknown route |
 | [AI benchmark](tests/ai-check.test.js) | 12 | Synthetic cases, answer keys, moderation labels, truncation and usage estimates |
@@ -39,6 +40,10 @@ At [d0bf8a9](https://github.com/MrAhmed0702/krikbuzz-live/commit/d0bf8a976620297
 Run the scoring tests alone with `npm test -- tests/scoring.test.js`. The replay test saves the score at sequence 3 (10/0), applies events 4–8 and checks that the result matches uninterrupted processing (19/1 after 1.0 overs).
 
 The [AI benchmark](ai-check/README.md) is separate from the application. Run `node ai-check/run.mjs offline` to inspect sample data without calling a model. The optional live modes require a Cloudflare account and consume AI quota.
+
+## Match lifecycle
+
+Run `npm test -- tests/match.test.js`. The default is five overs per side. A one-over test starts a chase of 10 after event 7. A wide wins the chase on event 13 at 10/0 after five legal balls. An explicit restart clears both scores and preserves the sequence so the next ball is event 14. See the [transition rules](ARCHITECTURE.md#match-lifecycle).
 
 ## First acceptance example
 
@@ -78,7 +83,7 @@ Expected output is `{ score: '9/0', overs: '1.0', runRate: '9.00' }`. The assert
 |---|---|---|---|
 | Health | GET /api/health | Verified in production | HTTP 200, exact JSON response and incognito access verified |
 | M1 | Sign-up, login and roles | Planned | Bearer auth and server rejection of fan simulation |
-| M2 | Scoring and storage | Scoring tested in memory | Verify stored events reconstruct the same score after a restart |
+| M2 | Scoring and storage | Scoring and match lifecycle tested in memory | Verify stored events reconstruct the same score after a restart |
 | M3 | WebSocket delivery | Planned | 50 clients receive every live ball within one second, ordered reconnect |
 | M4 | Predictions and leaderboard | Planned | One pick per fan and over, lock on start, settle once |
 | M5 | Chat | Planned | Live messages, 5 per 10 seconds, abusive text blocked with 422 |
@@ -143,9 +148,10 @@ Review the account and dry-run output. To publish the build, run `npx wrangler d
 | 22 Dec · ChatGPT / Codex | Assess AI feasibility before integration | Prepare synthetic commentary, chat and Ask cases and estimate usage. | The initial probe reached the output limit. The revised benchmark records truncated replies as failures. | 12 offline tests pass. See the [benchmark notes](ai-check/README.md) for the measurement procedure and limitations. |
 | 22–23 Dec · ChatGPT / Codex | Implement scoring and review AI-generated Vitest cases | Separate the event sequence from legal balls and check that replay reproduces uninterrupted scoring. | The developer revised scoreboard formatting, traced missed events and added a safe-integer boundary case after a deliberate change to validation went undetected. | 140 scoring tests pass. Storage and socket recovery still need integration tests. |
 | 23 Dec · ChatGPT / Codex | Update the README and architecture after the scoring commit | Separate the deployed health check, local scoring and proposed match design. | Checked the documented examples against the committed engine and fixtures. Developer review of these edits is pending. | Local checks passed at `d0bf8a9`. No deployment or live AI call was part of this review. |
+| 23 Dec · ChatGPT / Codex | Model the match lifecycle and generate tests | Keep one phase, derive the target and result, and preserve delivery order across innings and cycles. | Reviewed local scenarios against the scoring module. Developer review pending. | 23 match tests and the full local check passed. Automatic generation and scheduling are pending. |
 
 ## Known limitations
 
-- The simulator, persistent storage, WebSockets, authentication, predictions, chat and live AI features remain pending.
+- Automatic delivery generation, scheduling, persistent storage, WebSockets, authentication, predictions, chat and live AI features remain pending.
 - Delivery latency, recovery during live traffic and free-tier capacity require workload tests.
 - Confirm over numbering, partial-over settlement and the three-point prediction rule against the competition brief before submission.

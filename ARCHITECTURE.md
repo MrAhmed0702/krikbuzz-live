@@ -9,7 +9,7 @@
 | React and Cloudflare Worker | Deployed on 22 December. The page checks `GET /api/health` and supports retries. |
 | Scoring engine | Runs in memory under Vitest. The Worker does not yet import it or expose match routes. |
 | AI feasibility benchmark | A standalone runner evaluates synthetic cases. The application makes no model calls. |
-| Match services | The simulator, durable event log, WebSocket recovery and fan features are proposed below. |
+| Match services | The match controller runs locally with supplied deliveries. Automatic generation, scheduling, persistence, WebSocket recovery and fan features remain planned. |
 
 ## Deployed request path
 
@@ -65,7 +65,7 @@ Each event has `seq`, `deliveryType`, `batterRuns`, `extras` and a boolean `isWi
 | `wide` | 0 | 1 | No | No |
 | `no-ball` | Any supported value | 1 | No | No |
 
-These are simplified simulator rules. The tenth wicket counts as a legal delivery and closes the innings. Any subsequent delivery is rejected until the caller starts a new innings with `createScore(previous.lastSeq)`. The planned simulator will own over limits, chase targets and innings transitions.
+These are simplified simulator rules. The tenth wicket counts as a legal delivery and closes the innings. Any subsequent delivery is rejected until the caller starts a new innings with `createScore(previous.lastSeq)`. The match controller applies over limits, chase targets and innings transitions.
 
 Overs use the quotient and remainder of `legalBalls` divided by six. For example, 13 legal balls display as `2.1` overs. The run rate uses `totalRuns * 6 / legalBalls`, so 34 runs from 13 balls display as `15.69`. Before the first legal ball it displays `—`, even if a wide has scored. After a legal dot with no runs it displays `0.00`.
 
@@ -82,6 +82,24 @@ The [replay test](tests/scoring.test.js) processes eight events, including a wid
 The suite checks the expected score and equality between the two paths. A missing or repeated sequence throws. Applying one delivery takes O(1) time. Replaying k ordered events takes O(k) time and O(1) live scoring state, excluding the input history and any arrays created by the caller.
 
 The [seven-event example](README.md#first-acceptance-example) separately checks recovery after a wide on event 6. Both examples run in memory. Neither exercises a database restart or a network disconnect.
+
+## Match lifecycle
+
+The [controller](server/src/cricket/match.js) takes trusted match state and one supplied delivery. A single phase determines whether a ball or a restart is legal. Team A bats first. The configurable demo default is five overs per side, and a level finish is a tie.
+
+```mermaid
+flowchart TD
+    A["FIRST_INNINGS"] -->|Limit or ten wickets| B["SECOND_INNINGS"]
+    B -->|Target, limit or ten wickets| C["COMPLETE"]
+    C -->|Explicit restart| A
+```
+
+- `createMatch(oversPerInnings = 5)` starts cycle 1 of `demo`. The active innings lives in `score`.
+- `applyMatchDelivery(match, ball)` scores first, then checks the updated state. An ordinary ball leaves the phase unchanged. The last ball of innings one remains in `firstInningsScore`. The chase starts with zero runs, wickets and legal balls and the same last sequence.
+- `getTarget(match)` derives the first total plus one. `getMatchResult(match)` returns null until completion. A wide or no-ball can win a chase. The final score remains available until `startNextCycle(match)` advances the cycle and resets the innings.
+- A completed match rejects further balls. An active match rejects a restart. The controller delegates sequence and delivery validation to the scorer.
+
+**Replay boundary.** Capture cycle and innings from the state before applying a ball. The returned state can already belong to the next innings. A restart consumes no delivery sequence. The future coordinator must record the new cycle on its first delivery so a returning client can reproduce the restart before applying that ball. The tests exercise this step explicitly in memory.
 
 ## Proposed match architecture
 
