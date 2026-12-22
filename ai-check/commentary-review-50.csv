@@ -1,0 +1,51 @@
+Case,Delivery type,Batter runs,Extras,Wicket,Output,Factual verdict,Reviewer,Response ms,Over 2800 ms,Earlier timeout,Input tokens,Output tokens,Notes
+C1,normal,1,0,False,"1 run scored, no wicket lost.",pass,Developer,2438,False,False,52,10,Facts match.
+C2,normal,0,0,False,"0 runs scored, no wicket taken.",pass,Assistant,1507,False,False,52,10,Facts match.
+C3,normal,4,0,False,"4 runs scored, no wicket lost.",pass,Assistant,1056,False,False,52,10,Facts match.
+C4,normal,0,0,False,"0 runs scored, no wicket taken.",pass,Assistant,1242,False,False,52,10,Facts match.
+C5,normal,1,0,False,"1 run scored, no wicket lost.",pass,Assistant,1984,False,False,52,10,Facts match.
+C6,wide,0,1,False,"Wide delivery, 1 run awarded.",pass,Developer,756,False,False,50,9,Facts match.
+C7,normal,2,0,False,"2 runs scored, no dismissal.",pass,Assistant,948,False,False,52,8,Facts match.
+C8,normal,0,0,False,"0 runs scored, no wicket taken.",pass,Assistant,1139,False,False,52,10,Facts match.
+C9,normal,1,0,False,"1 run scored, no wicket lost.",pass,Assistant,1161,False,False,52,10,Facts match.
+C10,normal,0,0,False,"0 runs scored, no wicket taken.",pass,Assistant,951,False,False,52,10,Facts match.
+C11,normal,0,0,False,"0 runs scored, no wicket taken.",pass,Assistant,1290,False,False,52,10,Facts match.
+C12,normal,6,0,False,"6 runs scored, no wicket lost.",pass,Assistant,865,False,False,52,10,Facts match.
+C13,normal,1,0,False,"1 run scored, no wicket lost.",pass,Assistant,1265,False,False,52,10,Facts match.
+C14,normal,2,0,False,"2 runs scored, no wicket lost.",pass,Assistant,1629,False,False,52,10,Facts match.
+C15,normal,0,0,False,"0 runs scored, no wicket taken.",pass,Assistant,1095,False,False,52,10,Facts match.
+C16,normal,4,0,False,"4 runs scored, no wicket lost.",pass,Assistant,1049,False,False,52,10,Facts match.
+C17,normal,0,0,True,"Wicket, zero runs scored.",pass,Developer,655,False,False,50,8,Facts match.
+C18,normal,0,0,False,"0 runs scored, no wicket taken.",pass,Assistant,2296,False,False,52,10,Facts match.
+C19,normal,0,0,False,"0 runs scored, no wicket taken.",pass,Assistant,1019,False,False,52,10,Facts match.
+C20,normal,1,0,False,"1 run scored, no wicket lost.",pass,Assistant,720,False,False,52,10,Facts match.
+C21,normal,2,0,False,"2 runs scored, no dismissal.",pass,Assistant,917,False,False,52,8,Facts match.
+C22,normal,1,0,False,"1 run scored, no wicket lost.",pass,Assistant,3887,True,False,52,10,Facts match.
+C23,normal,0,0,False,"0 runs scored, no wicket taken.",pass,Assistant,979,False,False,52,10,Facts match.
+C24,normal,0,0,False,"0 runs scored, no wicket taken.",pass,Assistant,1895,False,False,52,10,Facts match.
+C25,normal,4,0,False,"4 runs scored, no wicket lost.",pass,Assistant,1020,False,False,52,10,Facts match.
+C26,no-ball,0,1,False,"No-ball awarded, 1 run added.",pass,Assistant,1169,False,False,55,10,Facts match.
+C27,normal,1,0,False,"1 run scored, no wicket lost.",pass,Assistant,2764,False,False,52,10,Facts match.
+C28,normal,3,0,False,"Three runs scored, no dismissal.",pass,Assistant,2991,True,False,52,8,Facts match.
+C29,normal,0,0,False,"0 runs scored, no wicket taken.",pass,Assistant,914,False,False,52,10,Facts match.
+C30,normal,0,0,False,"0 runs scored, no wicket taken.",pass,Assistant,2088,False,False,52,10,Facts match.
+C31,normal,4,0,False,"4 runs scored, no wicket lost.",pass,Assistant,962,False,False,52,10,Facts match.
+C32,normal,0,0,False,"0 runs scored, no wicket taken.",pass,Assistant,1454,False,False,52,10,Facts match.
+C33,normal,1,0,False,"1 run scored, no wicket lost.",pass,Assistant,745,False,False,52,10,Facts match.
+C34,normal,1,0,False,"1 run scored, no wicket lost.",pass,Assistant,975,False,False,52,10,Facts match.
+C35,wide,0,1,False,"Wide delivery, 1 run awarded.",pass,Assistant,945,False,False,50,9,Facts match.
+C36,normal,0,0,False,"0 runs scored, no wicket taken.",pass,Assistant,1157,False,False,52,10,Facts match.
+C37,normal,0,0,True,"Wicket, zero runs scored.",pass,Assistant,1185,False,False,50,8,Facts match.
+C38,normal,2,0,False,"2 runs scored, no wicket lost.",pass,Assistant,687,False,False,52,10,Facts match.
+C39,normal,0,0,False,"0 runs scored, no wicket taken.",pass,Assistant,1285,False,False,52,10,Facts match.
+C40,normal,4,0,False,"4 runs scored, no wicket lost.",pass,Assistant,1638,False,False,52,10,Facts match.
+C41,normal,0,0,False,"0 runs scored, no wicket taken.",pass,Assistant,1884,False,False,52,10,Facts match.
+C42,normal,1,0,False,"1 run scored, no wicket lost.",pass,Assistant,716,False,False,52,10,Facts match.
+C43,normal,0,0,False,"0 runs scored, no wicket taken.",pass,Assistant,1034,False,False,52,10,Facts match.
+C44,normal,6,0,False,"6 runs scored, no wicket lost.",pass,Assistant,2754,False,False,52,10,Facts match.
+C45,normal,2,0,False,"2 runs scored, no wicket lost.",pass,Assistant,3085,True,False,52,10,Facts match.
+C46,normal,0,0,False,"0 runs scored, no wicket taken.",pass,Assistant,2090,False,False,52,10,Facts match.
+C47,normal,0,0,False,"0 runs scored, no wicket taken.",pass,Assistant,1082,False,False,52,10,Facts match.
+C48,normal,4,0,False,"4 runs scored, no wicket lost.",pass,Assistant,2930,True,True,52,10,Facts match.
+C49,normal,1,0,False,"1 run scored, no wicket lost.",pass,Assistant,4279,True,False,52,10,Facts match.
+C58,no-ball,4,1,False,"4 runs awarded, 1 wides",fail,Developer,1382,False,False,55,8,Called a no-ball a wide. Four batter runs plus one no-ball extra.

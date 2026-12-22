@@ -1,0 +1,144 @@
+{
+  "model": "@cf/ibm-granite/granite-4.0-h-micro",
+  "received": 144,
+  "planned": 144,
+  "suites": {
+    "commentary": {
+      "received": 100,
+      "truncated": 0,
+      "planned": 100,
+      "meanInput": 51.92,
+      "meanOutput": 9.64,
+      "neuronsPerCall": 0.17798,
+      "p50ms": 1122,
+      "p95ms": 3085,
+      "maxMs": 4279,
+      "projectedDailyWithRetries": 5766.83401,
+      "exactMatches": 0,
+      "distinctLines": 15,
+      "pending": 0,
+      "missing": 0,
+      "factual": 98,
+      "wrong": 2,
+      "over2800ms": 9,
+      "percentOf100Factual": 98
+    },
+    "moderation": {
+      "received": 24,
+      "truncated": 0,
+      "planned": 24,
+      "meanInput": 61.79167,
+      "meanOutput": 2,
+      "neuronsPerCall": 0.1156,
+      "p50ms": 822,
+      "p95ms": 1750,
+      "maxMs": 2607,
+      "projectedDailyWithRetries": 60.68934,
+      "correct": 23,
+      "errors": [
+        "M-allow-3"
+      ],
+      "abuseAllowed": 0,
+      "benignBlocked": 1,
+      "withheld": 0,
+      "strictCorrect": 23
+    },
+    "ask": {
+      "received": 20,
+      "truncated": 0,
+      "planned": 20,
+      "meanInput": 50.9,
+      "meanOutput": 2.15,
+      "neuronsPerCall": 0.10033,
+      "p50ms": 739,
+      "p95ms": 1321,
+      "maxMs": 1699,
+      "projectedDailyWithRetries": 10.53439,
+      "correct": 19,
+      "errors": [
+        "Q20"
+      ],
+      "supportedCorrect": 14,
+      "refusalsCorrect": 5,
+      "incorrectlyAnsweredUnknown": 1
+    }
+  },
+  "projections": [
+    {
+      "seconds": 2.8,
+      "balls": 30858,
+      "chats": 500,
+      "asks": 100,
+      "retryPercent": 5,
+      "other": 0,
+      "commentary": 5766.83401,
+      "moderation": 60.68934,
+      "ask": 10.53439,
+      "daily": 5838.05774,
+      "remaining": 4161.94226,
+      "budget": "WITHIN 80%",
+      "hoursUntilLimitAtSteadyTraffic": null
+    },
+    {
+      "seconds": 3,
+      "balls": 28800,
+      "chats": 500,
+      "asks": 100,
+      "retryPercent": 5,
+      "other": 0,
+      "commentary": 5382.2289,
+      "moderation": 60.68934,
+      "ask": 10.53439,
+      "daily": 5453.45263,
+      "remaining": 4546.54737,
+      "budget": "WITHIN 80%",
+      "hoursUntilLimitAtSteadyTraffic": null
+    },
+    {
+      "seconds": 2.8,
+      "balls": 30858,
+      "chats": 1000,
+      "asks": 200,
+      "retryPercent": 10,
+      "other": 0,
+      "commentary": 6041.44515,
+      "moderation": 127.15863,
+      "ask": 22.07205,
+      "daily": 6190.67583,
+      "remaining": 3809.32417,
+      "budget": "WITHIN 80%",
+      "hoursUntilLimitAtSteadyTraffic": null
+    }
+  ],
+  "truncatedCases": [],
+  "sampleNeurons": 22.5793,
+  "unmeteredInterruptions": 2,
+  "interruptedNeurons": 0,
+  "knownRunNeurons": 22.5793,
+  "reusedAskIds": [
+    "Q11",
+    "Q15"
+  ],
+  "newKnownNeurons": 22.38446,
+  "interruptions": [
+    {
+      "id": "C48",
+      "at": "2026-12-22T13:24:14.345Z",
+      "message": "The operation was aborted due to timeout"
+    },
+    {
+      "id": "C50",
+      "at": "2026-12-22T13:25:36.084Z",
+      "message": "The operation was aborted due to timeout"
+    }
+  ],
+  "pendingReview": [],
+  "wrongCommentary": [
+    "C58",
+    "C94"
+  ],
+  "remaining": [],
+  "commentaryTimeouts": 2,
+  "commentaryAttemptsOver2800msIncludingTimeouts": 11,
+  "note": "Latency percentiles use returned responses. Timeouts count separately and may consume quota. Daily forecasts use the assumed extra call percentage."
+}
