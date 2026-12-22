@@ -9,7 +9,7 @@
 | React and Cloudflare Worker | Deployed on 22 December. The page checks `GET /api/health` and supports retries. |
 | Scoring engine | Runs in memory under Vitest. The Worker does not yet import it or expose match routes. |
 | AI feasibility benchmark | A standalone runner evaluates synthetic cases. The application makes no model calls. |
-| Match services | The match controller runs locally with supplied deliveries. Automatic generation, scheduling, persistence, WebSocket recovery and fan features remain planned. |
+| Match services | A local script generates deliveries and verifies replay. Scheduling, persistence, WebSocket recovery and fan features remain planned. |
 
 ## Deployed request path
 
@@ -101,6 +101,23 @@ flowchart TD
 
 **Replay boundary.** Capture cycle and innings from the state before applying a ball. The returned state can already belong to the next innings. A restart consumes no delivery sequence. The future coordinator must record the new cycle on its first delivery so a returning client can reproduce the restart before applying that ball. The tests exercise this step explicitly in memory.
 
+## Weighted delivery generation
+
+[generateDelivery](server/src/cricket/generator.js) receives a trusted, active match and an optional random function. The default is `Math.random`. A single draw in [0, 1) selects the first outcome whose cumulative share exceeds the draw. Drawing the whole outcome together prevents a wide from receiving batter runs or a wicket.
+
+| Outcome | Weight out of 100 |
+|---|---:|
+| Dot, single, two, three, four, six | 36, 22, 10, 2, 11, 5 |
+| Wicket on a scoreless normal ball | 6 |
+| Wide | 4 |
+| No-ball with 0, 4 or 6 batter runs | 2, 1, 1 |
+
+The weights mirror the synthetic [commentary cases](ai-check/cases.mjs) without importing the benchmark at runtime. They describe a demo distribution. Real matches can vary with players, conditions and match phase. This version samples independently, with no player model. Only a subset of the no-ball outcomes accepted by the scorer is generated.
+
+Each generated event records the current cycle, innings, one-based over and next sequence. The over is `Math.floor(legalBalls / BALLS_PER_OVER) + 1` before scoring. At 0.5 overs both a wide and the following legal ball belong to over 1. A completed match requires an explicit restart before another draw.
+
+The [local demo](scripts/simulate-match.mjs) passes each ball to `applyMatchDelivery` and saves it in memory. Replay uses those saved events directly. The demo stops at the result and has a 500-event safety limit. The future coordinator must persist generated facts and the resulting state before any broadcast.
+
 ## Proposed match architecture
 
 The following design describes the next integration stages. Match coordination, storage, scheduling, WebSockets and AI bindings still need implementation and production verification.
@@ -110,6 +127,8 @@ flowchart TD
     Browser["React match screen"] -->|HTTP and WebSocket| Edge["Cloudflare Worker"]
     Edge -->|Route by match ID| Match["Match coordinator"]
     Alarm["Scheduled delivery"] --> Match
+    Match -->|Generate once| Generator["Weighted generator"]
+    Generator -->|Delivery facts| Match
     Match -->|State and delivery| Engine["Scoring engine"]
     Engine -->|Validated next state| Match
     Match -->|Commit event and score| DB[("SQLite")]
