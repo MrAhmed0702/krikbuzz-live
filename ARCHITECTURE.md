@@ -1,107 +1,165 @@
 # Krikbuzz Live architecture
 
-## Running locally · 22 December 2026
+[Setup and feature status](README.md) · [Scoring engine](server/src/cricket/scoring.js) · [Scoring tests](tests/scoring.test.js)
 
-Vite serves a React client and a local Cloudflare Worker at the same origin. The repository has one root package.json. A single request verifies the client and server connection. No external database, AI model or Cloudflare account participates in this path.
+## Implementation status · 23 December 2026
 
-## Initial deployment — 22 December 2026
+| Component | Current behaviour |
+|---|---|
+| React and Cloudflare Worker | Deployed on 22 December. The page checks `GET /api/health` and supports retries. |
+| Scoring engine | Runs in memory under Vitest. The Worker does not yet import it or expose match routes. |
+| AI feasibility benchmark | A standalone runner evaluates synthetic cases. The application makes no model calls. |
+| Match services | The simulator, durable event log, WebSocket recovery and fan features are proposed below. |
 
-- Hosting platform — Cloudflare Workers
-- Frontend — React and Vite static assets
-- Backend — Cloudflare Worker
-- Deployment tool — Wrangler 4.176.2
-- Deployment strategy — Manual deployment
-- Public endpoint — GET /api/health
+## Deployed request path
 
-The frontend and backend share one origin.
-Persistent storage, match coordination, WebSockets
-and AI integration remain under development.
+The repository has one root package manifest and lockfile. [Vite](vite.config.js) serves the client and Worker on the same origin locally. In production, the Worker serves the React build through Cloudflare Workers Static Assets. Deployment uses Wrangler 4.176.2 and is manual.
 
 ```mermaid
 sequenceDiagram
     participant Page as React page
-    participant Route as Vite and Cloudflare
+    participant Route as Same-origin router
     participant API as Worker
     Page->>Route: GET /api/health
     Route->>API: Forward API request
-    API-->>Page: HTTP 200 with JSON
-    alt Healthy response
+    alt HTTP 200 with status ok
+        API-->>Page: JSON response
         Page->>Page: Show API connected
-    else Invalid response or timeout
-        Page->>Page: Show retry action
+    else Error, invalid response or timeout
+        Page->>Page: Show Try again
     end
 ```
 
-The client entry is `client/src/main.jsx`. Its HTML shell and Vite config sit at the repository root to keep one build command. The Worker entry is `server/src/index.js`. The optional local Worker inspector is disabled because automatic port discovery failed in the isolated test environment. The application still serves HTTP requests.
+[App.jsx](client/src/App.jsx) starts the request on mount and on retry. It cancels stale requests and limits each attempt to eight seconds. [Wrangler](wrangler.jsonc) routes `/api/*` and `/ws` to the Worker first. The [handler](server/src/index.js) serves the health response with `Cache-Control: no-store`, returns 405 for another method on that path and 404 for unknown paths. Routing `/ws` to the Worker does not establish a WebSocket connection.
+
+The client entry is [main.jsx](client/src/main.jsx). The HTML shell and Vite configuration sit at the root. The optional local Worker inspector is disabled because port discovery failed in the isolated test environment.
+
+## Scoring engine
+
+The [scoring module](server/src/cricket/scoring.js) is a pure JavaScript reducer. Given the same starting score and ordered events, it produces the same result. It reads no clock, database, network or model output. The caller supplies a trusted state from the initializer, a previous successful update or a validated snapshot.
+
+| Function | Responsibility |
+|---|---|
+| `createScore(lastSeq = 0)` | Start an innings with zero runs, wickets and legal balls. Carry the previous match sequence into a new innings. |
+| `applyDelivery(state, ball)` | Validate the next event and return a new state. Invalid deliveries leave the input state unchanged. |
+| `getScoreboard(state)` | Return three display strings for `score`, `overs` and `runRate`. Keep formatting out of the replay state. |
+
+### Why the scorer tracks two counters
+
+A wide changes the score but does not advance the over. A client that reconnects using the legal-ball count could request an event it already applied. The four numeric fields below preserve both the cricket score and the exact position in the event history.
+
+| State field | Update for an accepted delivery |
+|---|---|
+| `totalRuns` | Add `batterRuns + extras`. |
+| `wickets` | Add one if `isWicket` is true. |
+| `legalBalls` | Add one for a normal delivery only. Reset at the next innings. |
+| `lastSeq` | Set to the accepted `seq`, including wides and no-balls. Keep it across innings. |
+
+### Simulator rules implemented by the scorer
+
+Each event has `seq`, `deliveryType`, `batterRuns`, `extras` and a boolean `isWicket`. The sequence must be a positive safe integer equal to `lastSeq + 1`. The supported batter runs are 0, 1, 2, 3, 4 and 6.
+
+| Delivery | Batter runs | Extras | Counts toward over | Wicket allowed |
+|---|---|---:|---|---|
+| `normal` | Any supported value | 0 | Yes | Only with zero runs |
+| `wide` | 0 | 1 | No | No |
+| `no-ball` | Any supported value | 1 | No | No |
+
+These are simplified simulator rules. The tenth wicket counts as a legal delivery and closes the innings. Any subsequent delivery is rejected until the caller starts a new innings with `createScore(previous.lastSeq)`. The planned simulator will own over limits, chase targets and innings transitions.
+
+Overs use the quotient and remainder of `legalBalls` divided by six. For example, 13 legal balls display as `2.1` overs. The run rate uses `totalRuns * 6 / legalBalls`, so 34 runs from 13 balls display as `15.69`. Before the first legal ball it displays `—`, even if a wide has scored. After a legal dot with no runs it displays `0.00`.
+
+### Replay verified in memory
+
+The [replay test](tests/scoring.test.js) processes eight events, including a wide, a no-ball and a wicket. It also saves the score after event 3 and replays events 4–8 from that state.
+
+| Checkpoint | Runs | Wickets | Legal balls | Last sequence |
+|---|---:|---:|---:|---:|
+| Saved state | 10 | 0 | 1 | 3 |
+| After replay | 19 | 1 | 6 | 8 |
+| Uninterrupted processing | 19 | 1 | 6 | 8 |
+
+The suite checks the expected score and equality between the two paths. A missing or repeated sequence throws. Applying one delivery takes O(1) time. Replaying k ordered events takes O(k) time and O(1) live scoring state, excluding the input history and any arrays created by the caller.
+
+The [seven-event example](README.md#first-acceptance-example) separately checks recovery after a wide on event 6. Both examples run in memory. Neither exercises a database restart or a network disconnect.
 
 ## Proposed match architecture
 
-The frontend and health endpoint are deployed on Cloudflare Workers.
-
-The following match architecture is proposed for subsequent
-implementation. Durable Objects, WebSockets, the simulator,
-SQLite storage and AI bindings still require implementation
-and production verification.
-
-## How a delivery reaches a fan
+The following design describes the next integration stages. Match coordination, storage, scheduling, WebSockets and AI bindings still need implementation and production verification.
 
 ```mermaid
 flowchart TD
-    Browser[React match screen] -->|HTTP and WebSocket| Edge[Cloudflare Worker]
-    Edge -->|Route by match ID| Match[Durable Object for demo]
-    Alarm[Scheduled delivery] --> Match
-    Match -->|Commit delivery and score| DB[(SQLite)]
-    DB -->|Confirmed write| Match
-    Match -->|Live balls and replay| Browser
-    Match -->|After broadcast| AI[Workers AI]
-    AI -->|Check against ball facts| Review[Validate commentary]
+    Browser["React match screen"] -->|HTTP and WebSocket| Edge["Cloudflare Worker"]
+    Edge -->|Route by match ID| Match["Match coordinator"]
+    Alarm["Scheduled delivery"] --> Match
+    Match -->|State and delivery| Engine["Scoring engine"]
+    Engine -->|Validated next state| Match
+    Match -->|Commit event and score| DB[("SQLite")]
+    DB -->|Commit confirmed| Send["Broadcast committed event"]
+    Send -->|Live score| Browser
+    Match -->|Ordered replay| Browser
+    Send -->|After broadcast| AI["Workers AI"]
+    AI --> Review["Validate against delivery facts"]
     Review -->|Attach by sequence| Match
 ```
 
-A Durable Object is a JavaScript object with persistent storage and a stable identity. All requests for the same match reach the same coordinator. This gives one place to order deliveries, accept predictions and serve replay. A Worker routes HTTP requests and WebSocket upgrades. One match is enough for the first deployment.
+The Worker will route requests for `demo` to one Durable Object, the match coordinator. A single writer can order deliveries, accept predictions and serve replay against the same committed event history. A failed score validation or write must leave the previously committed score visible. A slow AI response must never hold up a delivery.
 
-## Data model
+### Proposed data model
 
 | Entity | Identity and relationships | Fields and rules |
 |---|---|---|
 | User | User ID and unique normalized email | Name, password hash and server-assigned role. Signup always creates a fan. |
 | Match | Public ID `demo` identifies the coordinator | The latest committed delivery holds the current score, innings, cycle and next due time. Start from a defined empty state. |
-| Delivery | Integer sequence primary key inside the match | Cycle, innings, over, striker, batter runs, extras, team runs, wicket, legality, timestamp and resulting score. Increasing sequence across loops. |
+| Delivery | Integer sequence primary key inside the match | Cycle, innings, over, striker, delivery type, batter runs, extras, team runs, wicket, legality, timestamp and resulting score. Increasing sequence across loops. |
 | Prediction | Unique by user, cycle, innings and over within the match | Bucket, accepted time, unscored or final points. Sum final points to derive standings within the chosen period. |
 | Chat message | Message ID in the match, linked to user ID | Approved text and timestamp. Withhold unmoderated messages. |
 | Commentary | Match and delivery sequence | Validate one line per ball. If batching storage, key each group by first sequence and keep every individual sequence in the group. |
 
-A wide advances sequence and adds extras. Count only valid deliveries toward the over. Display the integer quotient and remainder after division by six. Run rate is six times team runs divided by legal balls, or a dash before the first valid ball.
+### Consistency and recovery
 
-## Consistency and recovery
+1. **Generate once.** A scheduled alarm checks the stored due time. A retry for an already processed tick must not create a second delivery. Test recovery if scheduling the next alarm fails after a write.
+2. **Persist before sending.** Validate the event and commit it with its resulting score. Only then publish the delivery. A viewer who missed the broadcast can recover it from the committed history.
+3. **Resume from a matching snapshot.** A fresh viewer receives the score and its sequence together. A returning viewer who still has the state at event 41 requests `/ws?matchId=demo&since=41`.
+4. **Handle overlap.** Register the socket for buffering before reading the latest committed sequence. Replay through that point, discard overlap and drain newer events in order before switching to live delivery.
+5. **Serialize predictions.** Validate the target and insert a unique pick before the first delivery of the over. Settle each accepted pick once. Confirm over numbering, partial overs and the three-point rule before finalizing settlement.
 
-1. A scheduled alarm checks the stored due time and calculates the next delivery. A repeated alarm for an already processed tick must not create a duplicate. Persist the new row and arrange the next alarm atomically where supported. Test failure between both operations.
-2. Send the committed ball immediately. The browser only advances its cursor after applying the next contiguous sequence. Ignore duplicates and recover gaps.
-3. A fresh viewer gets the score and matching sequence from one snapshot. A returning viewer opens `/ws?matchId=demo&since=41`. Register the socket for buffering, capture the latest committed sequence, replay through that point, discard overlap and drain newer events in order before switching to live.
-4. Test a disconnect after 41, missed events 42–44 and event 45 arriving during replay. Expect exactly 42, 43, 44, 45 and the same final score as a continuously connected viewer.
-5. Serialize prediction acceptance and the first delivery in the same coordinator. Validate the target and insert the unique pick in one transaction. Settle each pick once. Clarify the three-point rule before finalizing it.
+The planned connection layer will handle duplicates and gaps before passing a delivery to the strict scorer.
 
-## Trust boundaries and AI
+| Incoming sequence | Connection layer action |
+|---|---|
+| `seq <= lastSeq` | Ignore an already applied event. |
+| `seq === lastSeq + 1` | Apply the next event. Advance the cursor only on success. |
+| `seq > lastSeq + 1` | Buffer the later event and request the missing range. Keep the last contiguous cursor. |
 
-Verify bearer credentials and the server-side role on protected requests. The admin demo account only controls simulated data. Keep exposed demo access separate from service credentials. Validate inputs, enforce chat limits per fan and check authorization before spending AI quota.
+**Recovery test to run.** Disconnect after event 41. Commit events 42–44, then publish 45 during replay. Verify that the viewer applies 42, 43, 44 and 45 once each, in order, and ends with the same score as a continuously connected viewer.
 
-Generate one commentary line per ball and share it across viewers. Send only facts for that ball. Reject unsupported claims, retry missing lines within the free quota and continue scoring independently. For Ask, let the model identify a supported question, then calculate the answer from stored data. Refuse unsupported requests. Moderate chat before storage or broadcast. Reject abuse with HTTP 422. If moderation fails, keep the text private and offer retry.
+### Authentication and client behaviour
 
-## Client
+The server will verify bearer credentials and roles on protected requests. The demo admin may control synthetic matches only. Keep service credentials separate from demo logins. Enforce chat limits per fan and authorize requests before spending AI quota.
 
-One match screen contains a score header, recent deliveries, prediction form, standings, chat and Ask. Keep connection state and ordered delivery handling in a single React hook. Render loading, empty, stale, reconnecting and error states. Preserve keyboard focus and avoid reading every feed update aloud.
+The planned React match screen combines the score, recent deliveries, predictions, standings, chat and Ask. A single hook will manage connection state and ordered events. Show loading, empty, stale, reconnecting and error states. Preserve keyboard focus and avoid announcing every feed update to screen readers.
+
+### AI feasibility and planned integration
+
+The [standalone benchmark](ai-check/README.md) includes 100 synthetic deliveries, 24 moderation cases and 20 questions. The [offline tests](tests/ai-check.test.js) exercise the fixtures, answer keys and evaluation logic. Truncated responses count as failures. The offline results cannot establish model accuracy, latency or production cost.
+
+- **Commentary.** Generate one line per committed delivery after broadcasting the score. Validate the line against that event and share it across viewers. Track missing sequences and limit retries to the available quota.
+- **Ask.** Let the model identify a supported question. Calculate numerical answers from stored match facts and refuse unsupported questions.
+- **Chat.** Moderate before storing or broadcasting a message. Return HTTP 422 for abuse. If moderation fails, withhold the text and offer a retry.
 
 ## Trade-offs and validation
 
-| Choice | Benefit | Cost or test |
+| Choice | Benefit | Risk and check |
 |---|---|---|
-| One coordinator per match | Simple ordering and one simulator | Hot matches concentrate work. Measure delivery to 50 clients, slow readers and reconnect bursts. |
-| SQLite inside the coordinator | Local transactions and fewer services | Free write limits include alarms and indexes. Record actual usage, storage growth and replay time. |
-| Scheduled alarms | Progress with zero spectators | Scheduling delays and retries are possible. Inspect timestamps after 20 minutes without spectators and after restart. |
-| AI after broadcast | Score updates stay independent of model latency | Commentary may lag. Track coverage, missing sequences and quota consumption across all three AI tasks. |
-| Cloudflare runtime over a conventional Node server | A free candidate for autonomous events and public WebSockets | New APIs and platform limits. Test before committing to the platform. |
+| Pure scoring module | Replay the same facts without external services | State must be trusted. Validate restored snapshots and test replay after restart. |
+| One coordinator per match | One authority for ordering and simulation | Hot matches concentrate work. Test 50 viewers, slow readers and simultaneous reconnects. |
+| SQLite in the coordinator | Local transactions and fewer services | Measure writes, storage growth, scheduling overhead and replay time against the free budget. |
+| Scheduled alarms | Matches can progress with zero spectators | Check timestamps after 20 minutes without viewers and after a restart. Test retries. |
+| AI after broadcast | Scoring remains independent of model latency | Measure missing commentary, response times and quota consumption across all three tasks. |
+| Cloudflare runtime | One deployment for static assets and the API | Verify runtime limits and full workload cost before relying on the free tier. |
 
-At 100,000 fans, even a 1 KB message is about 100 MB per delivery before overhead. Measure connection limits, bandwidth and queue growth. Consider distributing fan-out across multiple hubs while keeping one authoritative writer and durable replay.
+At 100,000 viewers, a 1 KB message represents about 100 MB per delivery before protocol overhead. Measure bandwidth, queue growth and connection limits before considering multiple broadcast hubs with one authoritative writer.
 
 ## References
 

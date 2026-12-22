@@ -1,21 +1,18 @@
 # Krikbuzz Live
 
-A mobile cricket match centre for fans who lose connection mid-over. The goal is to show every missed ball in order, restore the correct score and continue live play.
+Krikbuzz Live is a mobile cricket match centre for fans who lose connection mid-over. The goal is to recover every missed delivery in order, restore the score and resume live play.
 
-**22 December 2026 · Initial deployment**
+[Live application](https://krikbuzz-live.ahmedmochi.workers.dev) · [Health endpoint](https://krikbuzz-live.ahmedmochi.workers.dev/api/health) · [Architecture](ARCHITECTURE.md)
 
-- [Live application](https://krikbuzz-live.ahmedmochi.workers.dev)
-- [Health endpoint](https://krikbuzz-live.ahmedmochi.workers.dev/api/health)
+**Project status · 23 December 2026**
 
-The React frontend and Cloudflare Worker are deployed.
-The health endpoint is operational. Match simulation,
-persistent storage and live scoring are under development.
-
-See [Architecture](ARCHITECTURE.md) for technical decisions.
+- **Deployed on 22 December.** The React page checks the Cloudflare Worker and displays **API connected** when the health request succeeds.
+- **Tested locally.** The [scoring engine](server/src/cricket/scoring.js) calculates scores and replays ordered deliveries in memory. The deployed build covers the connection check only.
+- **Next integration step.** Store deliveries and their resulting scores together, then verify that a reconnecting viewer reaches the same score as a continuously connected viewer.
 
 ## Setup
 
-Use Node.js 24 and npm. The project has one package manifest and one lockfile. Run the following commands from the folder containing this README.
+Use Node.js 24 and npm. Run these commands from the repository root.
 
 ```sh
 npm ci
@@ -23,72 +20,70 @@ npm run check
 npm run dev
 ```
 
-Open the local URL printed by Vite. Expect **API connected**. Select **Check again** to repeat the request or follow **GET /api/health** to see `{"status":"ok"}`. Stop the server with Ctrl+C. After a successful build, `npm run preview` runs a local preview.
+Open the URL printed by Vite. Select **Check again** to repeat the health check or follow **GET /api/health** to see `{"status":"ok"}`. Stop the server with Ctrl+C. After a successful build, `npm run preview` starts a local preview.
 
-No Cloudflare account, database, paid plan, API key or environment file is required for local development at this stage. A Cloudflare account is required for deployment. [.env.example](.env.example) documents this. Keep future Worker secrets in an ignored `.dev.vars` for local development and the host's secret store for production.
+The local app and automated tests need no Cloudflare account, database, API key or environment file. See [.env.example](.env.example). Keep future Worker secrets in an ignored `.dev.vars` locally and the host's secret store in production.
 
-| Command | What it does |
-|---|---|
-| `npm ci` | Installs the versions in package-lock.json. |
-| `npm test` | Runs three contract tests against the Worker handler in Node. |
-| `npm run build` | Builds the React site and Worker using the Cloudflare Vite plugin. |
-| `npm run check` | Runs the tests, then builds if they pass. |
-| `npm run dev` | Serves the client and local Worker on one origin. |
+## Tests and build
 
-## Deployment
+`npm test` runs Vitest. `npm run build` builds the React client and Worker. `npm run check` runs the tests first and starts the build only if they pass.
 
-The application is deployed using Cloudflare Workers and
-Cloudflare Workers Static Assets.
+At [d0bf8a9](https://github.com/MrAhmed0702/krikbuzz-live/commit/d0bf8a976620297c4f4b47797052a1a5fc8d8e9d), **155 tests passed** and both builds succeeded locally.
 
-### Prerequisites
+| Test suite | Passed | What it checks |
+|---|---:|---|
+| [Scoring](tests/scoring.test.js) | 140 | Runs, extras, wickets, event order, input validation, immutability, formatting and replay |
+| [Health](tests/health.test.js) | 3 | HTTP 200 with the expected JSON, 405 for POST and 404 for an unknown route |
+| [AI benchmark](tests/ai-check.test.js) | 12 | Synthetic cases, answer keys, moderation labels, truncation and usage estimates |
 
-- Node.js 24
-- npm
-- A Cloudflare account
-- Wrangler, installed as a project dependency
+Run the scoring tests alone with `npm test -- tests/scoring.test.js`. The replay test saves the score at sequence 3 (10/0), applies events 4–8 and checks that the result matches uninterrupted processing (19/1 after 1.0 overs).
 
-### Authenticate
+The [AI benchmark](ai-check/README.md) is separate from the application. Run `node ai-check/run.mjs offline` to inspect sample data without calling a model. The optional live modes require a Cloudflare account and consume AI quota.
 
-```sh
-npx wrangler login
-npx wrangler whoami
+## First acceptance example
+
+Five legal balls score 1, 0, 4, 0 and 1. A wide adds a run without finishing the over. The next legal ball scores two. A viewer who disconnects after event 5 needs both events 6 and 7.
+
+| Last event | Delivery | Score | Legal balls | Overs | Run rate |
+|---:|---|---:|---:|---:|---:|
+| 5 | Single | 6/0 | 5 | 0.5 | 7.20 |
+| 6 | Wide | 7/0 | 5 | 0.5 | 8.40 |
+| 7 | Two runs | 9/0 | 6 | 1.0 | 9.00 |
+
+**Reproduce the in-memory check.** From the repository root, start `node` and paste the following code. It uses the first seven delivery facts from the [offline fixtures](ai-check/cases.mjs). Exit with `.exit`.
+
+```js
+const { createScore, applyDelivery, getScoreboard } = require("./server/src/cricket/scoring.js");
+const { cases } = require("./ai-check/cases.mjs");
+const { deepStrictEqual } = require("node:assert/strict");
+const balls = cases.filter(c => c.task === "commentary").slice(0, 7).map(c => c.facts);
+const saved = balls.slice(0, 5).reduce(applyDelivery, createScore());
+deepStrictEqual(saved, { totalRuns: 6, wickets: 0, legalBalls: 5, lastSeq: 5 });
+const missed = balls.filter(ball => ball.seq > saved.lastSeq);
+const recovered = missed.reduce(applyDelivery, saved);
+deepStrictEqual(missed.map(ball => ball.seq), [6, 7]);
+deepStrictEqual(recovered, balls.reduce(applyDelivery, createScore()));
+deepStrictEqual(recovered, { totalRuns: 9, wickets: 0, legalBalls: 6, lastSeq: 7 });
+deepStrictEqual(getScoreboard(recovered), { score: "9/0", overs: "1.0", runRate: "9.00" });
+console.log(getScoreboard(recovered));
 ```
 
-### Test and build
+Expected output is `{ score: '9/0', overs: '1.0', runRate: '9.00' }`. The assertions throw if replay loses an event or produces a different state.
 
-```sh
-npm ci
-npm run check
-```
+**Pending integration checks.** Persist all seven events, reconnect over WebSocket from sequence 5, apply 6 and 7 once each in order, and settle the prediction in bucket `6-10`.
 
-### Validate deployment
+## Feature status
 
-```sh
-npx wrangler deploy --dry-run
-```
-
-### Deploy
-
-```sh
-npx wrangler deploy
-```
-
-### Production verification
-
-- Open the deployed application in an incognito browser window.
-- Verify that the connection status displays API connected.
-- Verify that GET /api/health returns HTTP 200 with {"status":"ok"}.
-- Verify that unsupported API routes return HTTP 404.
-
-Deployment is currently manual. Pushing changes to GitHub does
-not automatically deploy the application.
-
-## Read the first request
-
-1. [App.jsx](client/src/App.jsx) starts a health request on mount and after a retry. The browser cancels stale requests and limits each attempt to eight seconds.
-2. [vite.config.js](vite.config.js) integrates React, Tailwind and Cloudflare. [wrangler.jsonc](wrangler.jsonc) directs API requests to [the Worker](server/src/index.js).
-3. The Worker returns the health response. Unknown API paths return 404. A different method on the health route returns 405.
-4. [The tests](tests/health.test.js) exercise those three cases. They cannot prove uptime or WebSocket behaviour.
+| ID | Capability | Status | Evidence or next check |
+|---|---|---|---|
+| Health | GET /api/health | Verified in production | HTTP 200, exact JSON response and incognito access verified |
+| M1 | Sign-up, login and roles | Planned | Bearer auth and server rejection of fan simulation |
+| M2 | Scoring and storage | Scoring tested in memory | Verify stored events reconstruct the same score after a restart |
+| M3 | WebSocket delivery | Planned | 50 clients receive every live ball within one second, ordered reconnect |
+| M4 | Predictions and leaderboard | Planned | One pick per fan and over, lock on start, settle once |
+| M5 | Chat | Planned | Live messages, 5 per 10 seconds, abusive text blocked with 422 |
+| M6 | AI commentary and Ask | Offline benchmark available | Verify one factual line per ball, supported answers, refusals and usage under load |
+| M7 | Mobile and accessibility | Planned | Keyboard, screen reader, loading, empty, offline and error cases |
 
 ## Test logins
 
@@ -100,24 +95,9 @@ not automatically deploy the application.
 
 Only publish intentionally public, disposable demo credentials scoped to synthetic data. Keep all real passwords, signing secrets, tokens and infrastructure credentials out of Git.
 
-## Feature status
-
-| ID | Capability | Status | Evidence required before marking verified |
-|---|---|---|---|
-| Health | GET /api/health | Verified in production | HTTP 200, exact JSON response and incognito access verified |
-| M1 | Sign-up, login and roles | Planned | Bearer auth and server rejection of fan simulation |
-| M2 | Scoring and storage | Planned | Replay matches live totals, including wides |
-| M3 | WebSocket delivery | Planned | 50 clients receive every live ball within one second, ordered reconnect |
-| M4 | Predictions and leaderboard | Planned | One pick per fan and over, lock on start, settle once |
-| M5 | Chat | Planned | Live messages, 5 per 10 seconds, abusive text blocked with 422 |
-| M6 | AI commentary and Ask | Planned | One grounded line per ball, supported answers and refusals |
-| M7 | Mobile and accessibility | Planned | Keyboard, screen reader, loading, empty, offline and error cases |
-
-## First acceptance example
-
-Five legal deliveries score 1, 0, 4, 0, 1. A wide adds one extra. A legal two completes the over. Expect seven stored events, six legal deliveries, 9/0 at 1.0 overs, run rate 9 and bucket `6-10`. Reconnect from sequence 5 and check that 6 and 7 appear once in order. This is an expected result, pending execution.
-
 ## Target public contract
+
+Only `GET /api/health` is implemented in the [Worker](server/src/index.js). The other endpoints are planned. Match examples use ID `demo`.
 
 | Transport and path | Input or guarantee |
 |---|---|
@@ -133,7 +113,24 @@ Five legal deliveries score 1, 0, 4, 0, 1. A wide adds one extra. A legal two co
 | `POST /api/matches/:id/ask` | `{question}` returns `{answer}` |
 | `POST /api/matches/:id/simulate` | Admin only. Exact operation unspecified. |
 
-The supplied contract lists no additional named AI tools. Recheck the portal for changes before submission.
+## Deployment
+
+The API and static assets share one origin on Cloudflare Workers. Deployment is manual. A GitHub push does not deploy the application. Use a Cloudflare account and the Wrangler CLI installed by `npm ci`.
+
+```sh
+npx wrangler login
+npx wrangler whoami
+npm run check
+npx wrangler deploy --dry-run
+```
+
+Review the account and dry-run output. To publish the build, run `npx wrangler deploy`.
+
+### Production verification
+
+- Open the application in an incognito window and confirm **API connected**.
+- Check that `GET /api/health` returns HTTP 200 and `{"status":"ok"}`.
+- Check that `POST /api/health` returns 405 and an unknown API route returns 404.
 
 ## AI usage log
 
@@ -143,13 +140,12 @@ The supplied contract lists no additional named AI tools. Recheck the portal for
 | 21 Dec · ChatGPT | Explore ₹0 hosting, estimate load and draft documentation | Trial one match coordinator with SQLite and measure free AI usage | Adoption and developer edits pending | Reviewed provider documentation and workload arithmetic. No account, uptime, throughput or model quality verification. |
 | 22 Dec · ChatGPT / Codex | Set up a reviewable first client-to-Worker request | Prepared the React connection page, Worker, tests, configuration and documentation. Pinned the Cloudflare Vite plugin to 1.72.3 for Wrangler configuration support after a build failure with 2.2.2. | Developer review pending | Three automated contract tests and production builds passed on both Linux and Windows. Local frontend-to-backend communication and GET /api/health were verified on Windows using Node.js 24.22.1 and npm 10.8.3. A simulated HTTP 503 failure and retry were verified in the Linux workspace. Local verification completed before the initial Cloudflare deployment. |
 | 22 Dec · ChatGPT | Cloudflare deployment guidance and verification | Use Wrangler to deploy the React frontend and Worker together | Developer authenticated, performed a dry run and deployed through the CLI | Public application and health endpoint verified. HTTP 200, 404 and 405 responses confirmed. |
+| 22 Dec · ChatGPT / Codex | Assess AI feasibility before integration | Prepare synthetic commentary, chat and Ask cases and estimate usage. | The initial probe reached the output limit. The revised benchmark records truncated replies as failures. | 12 offline tests pass. See the [benchmark notes](ai-check/README.md) for the measurement procedure and limitations. |
+| 22–23 Dec · ChatGPT / Codex | Implement scoring and review AI-generated Vitest cases | Separate the event sequence from legal balls and check that replay reproduces uninterrupted scoring. | The developer revised scoreboard formatting, traced missed events and added a safe-integer boundary case after a deliberate change to validation went undetected. | 140 scoring tests pass. Storage and socket recovery still need integration tests. |
+| 23 Dec · ChatGPT / Codex | Update the README and architecture after the scoring commit | Separate the deployed health check, local scoring and proposed match design. | Checked the documented examples against the committed engine and fixtures. Developer review of these edits is pending. | Local checks passed at `d0bf8a9`. No deployment or live AI call was part of this review. |
 
 ## Known limitations
 
-- The public frontend and health endpoint have been verified.
-- Match simulation, persistent storage and live scoring remain pending.
-- Authentication, predictions, chat and AI features remain pending.
-- Cloudflare free-tier capacity requires production workload testing.
-- Over numbering, partial-over settlement and the interpretation of
-  three-point prediction scoring require clarification.
-- WebSocket delivery latency and reconnect recovery remain unverified.
+- The simulator, persistent storage, WebSockets, authentication, predictions, chat and live AI features remain pending.
+- Delivery latency, recovery during live traffic and free-tier capacity require workload tests.
+- Confirm over numbering, partial-over settlement and the three-point prediction rule against the competition brief before submission.
