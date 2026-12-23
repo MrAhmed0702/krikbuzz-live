@@ -16,7 +16,7 @@ async function get(path) {
 async function snapshot() {
   const { matches } = await get("/api/matches");
   const current = matches.find(match => match.id === "demo");
-  const { id, scoreboard, lastSeq, result, target, ...match } = current;
+  const { id, scoreboard, lastSeq, result, target, recent, ...match } = current;
   assert.equal(lastSeq, match.score.lastSeq);
   assert.deepEqual(scoreboard, getScoreboard(match.score));
   return match;

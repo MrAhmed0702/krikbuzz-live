@@ -13,6 +13,7 @@ const headers = { "Cache-Control": "no-store" };
 
 export class MatchCoordinator {
   constructor(ctx) {
+    this.ctx = ctx;
     this.storage = ctx.storage;
     this.sql = ctx.storage.sql;
     this.sql.exec(`CREATE TABLE IF NOT EXISTS deliveries (
@@ -47,6 +48,10 @@ export class MatchCoordinator {
   }
 
   async fetch(request) {
+    if (request.method === "POST" && new URL(request.url).pathname === "/api/matches/demo/simulate") {
+      const ball = await this.advance(true);
+      return Response.json({ ball }, { headers });
+    }
     // A first read starts the clock. Later readers never postpone an alarm.
     if ((await this.storage.getAlarm()) === null) {
       await this.storage.setAlarm(this.dueAt || Date.now() + INTERVAL_MS);
@@ -59,6 +64,8 @@ export class MatchCoordinator {
       const snapshot = {
         id: match.matchId,
         ...match,
+        recent: this.sql.exec("SELECT event FROM deliveries WHERE seq >= ? AND seq <= ? ORDER BY seq DESC LIMIT 80",
+          this.cycleStart, lastSeq).toArray().reverse().map(row => JSON.parse(row.event)),
         lastSeq,
         scoreboard: getScoreboard(match.score),
         target: getTarget(match),
@@ -68,12 +75,53 @@ export class MatchCoordinator {
     }
 
     const since = Number(url.searchParams.get("since"));
+    if (url.pathname === "/ws") return this.subscribe(since, lastSeq);
     return historyResponse(this.sql, since, lastSeq);
   }
 
+  subscribe(since, through) {
+    const [client, server] = Object.values(new WebSocketPair());
+    this.ctx.acceptWebSocket(server);
+    const response = new Response(null, { status: 101, webSocket: client });
+
+    // There is no await between registration, SQLite replay and the ready frame.
+    // Bound the synchronous work even for a viewer returning after several days.
+    if (since > through) {
+      server.close(4009, "Refresh snapshot");
+      return response;
+    }
+    const end = Math.min(through, since + 256);
+    const rows = this.sql.exec(
+      "SELECT seq, event FROM deliveries WHERE seq > ? AND seq <= ? ORDER BY seq",
+      since, end,
+    );
+    let cursor = since;
+    for (const row of rows) {
+      if (row.seq !== cursor + 1) break;
+      server.send(row.event);
+      cursor = row.seq;
+    }
+    if (cursor !== end) server.close(1011, "History gap");
+    else if (end < through) server.close(4008, "Continue replay");
+    else server.send(JSON.stringify({ type: "ready", through }));
+    return response;
+  }
+
+  webSocketMessage(socket) {
+    socket.close(1008, "Read-only match feed");
+  }
+
+  webSocketError(socket) {
+    socket.close(1011, "Connection error");
+  }
+
   async alarm() {
+    await this.advance(false);
+  }
+
+  async advance(manual) {
     const now = Date.now();
-    if (now < this.dueAt) {
+    if (!manual && now < this.dueAt) {
       await this.storage.setAlarm(this.dueAt);
       return;
     }
@@ -91,10 +139,11 @@ export class MatchCoordinator {
       : next.score;
     const event = { type: "ball", ...ball, timestamp: now, score };
 
+    const payload = JSON.stringify(event);
     await this.storage.transaction(async () => {
       this.sql.exec(
         "INSERT INTO deliveries (seq, cycle_start, due_at, event) VALUES (?, ?, ?, ?)",
-        ball.seq, cycleStart, dueAt, JSON.stringify(event),
+        ball.seq, cycleStart, dueAt, payload,
       );
       await this.storage.setAlarm(dueAt);
     });
@@ -103,6 +152,16 @@ export class MatchCoordinator {
     this.match = next;
     this.cycleStart = cycleStart;
     this.dueAt = dueAt;
+    for (const socket of this.ctx.getWebSockets()) {
+      if (socket.readyState !== 1) continue;
+      try {
+        socket.send(payload);
+      } catch {
+        // Isolate a broken viewer from the rest of the broadcast.
+        try { socket.close(1011, "Send failed"); } catch { /* already gone */ }
+      }
+    }
+    return event;
   }
 }
 

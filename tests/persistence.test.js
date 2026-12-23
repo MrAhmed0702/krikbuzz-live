@@ -31,7 +31,7 @@ beforeEach(() => {
       }
     },
   };
-  coordinator = new MatchCoordinator({ storage });
+  coordinator = new MatchCoordinator({ storage, getWebSockets: () => [] });
 });
 
 afterEach(() => {
@@ -81,7 +81,7 @@ test.each(["", "-1", "1.5", "1e3", "4&since=6", "9007199254740992"])(
 test("unknown matches and writes cannot start a simulator", async () => {
   expect((await request("/other/balls")).status).toBe(404);
   expect((await request("/demo/balls", "POST")).status).toBe(405);
-  expect((await request("/demo/simulate", "POST")).status).toBe(404);
+  expect((await request("/demo/simulate", "POST")).status).toBe(401);
   expect(due).toBeNull();
 });
 
@@ -91,7 +91,7 @@ test("restart recovers the seven-event example with the correct batting card", a
   const before = await snapshot();
   expect(before.scoreboard).toEqual({ score: "9/0", overs: "1.0", runRate: "9.00" });
   random.mockImplementation(() => { throw new Error("Never reroll history"); });
-  coordinator = new MatchCoordinator({ storage });
+  coordinator = new MatchCoordinator({ storage, getWebSockets: () => [] });
   expect(await snapshot()).toEqual(before);
   const balls = await history(5);
   expect(balls.map(b => b.seq)).toEqual([6, 7]);
@@ -105,7 +105,7 @@ test("a duplicate early alarm after restart cannot score twice", async () => {
   await snapshot();
   await tick();
   const scheduled = due;
-  coordinator = new MatchCoordinator({ storage });
+  coordinator = new MatchCoordinator({ storage, getWebSockets: () => [] });
   await coordinator.alarm();
   expect(due).toBe(scheduled);
   expect(await history(0)).toHaveLength(1);
@@ -129,7 +129,7 @@ test("last first-innings delivery keeps its own score as the chase starts", asyn
   expect(last.score).toEqual(chase.firstInningsScore);
   expect(chase.score.totalRuns).toBe(0);
   expect(chase.target).toBe(31);
-  coordinator = new MatchCoordinator({ storage });
+  coordinator = new MatchCoordinator({ storage, getWebSockets: () => [] });
   expect(await snapshot()).toEqual(chase);
 });
 
@@ -143,7 +143,53 @@ test("history crosses cycles and stream chunks, stopping at the captured sequenc
   expect(balls[60]).toMatchObject({ cycle: 2, seq: 61, innings: 1 });
   const current = await snapshot();
   expect(current).toMatchObject({ cycle: 3, lastSeq: 131 });
-  coordinator = new MatchCoordinator({ storage });
+  coordinator = new MatchCoordinator({ storage, getWebSockets: () => [] });
   expect(await snapshot()).toEqual(current);
   expect((await history(130))[0].seq).toBe(131);
+});
+
+test("one broken viewer cannot block a committed ball and rollback sends nothing", async () => {
+  const broken = { readyState: 1, send() { throw new Error("gone"); }, close: vi.fn() };
+  const healthy = { readyState: 1, send: vi.fn() };
+  coordinator = new MatchCoordinator({ storage, getWebSockets: () => [broken, healthy] });
+  await snapshot();
+  vi.spyOn(storage, "setAlarm").mockRejectedValueOnce(new Error("alarm failed"));
+  await expect(tick()).rejects.toThrow("alarm failed");
+  expect(healthy.send).not.toHaveBeenCalled();
+  await tick();
+  expect(broken.close).toHaveBeenCalledOnce();
+  expect(healthy.send).toHaveBeenCalledExactlyOnceWith(JSON.stringify((await history(0))[0]));
+});
+
+test("invalid socket requests never start the clock", async () => {
+  async function status(query, headers = { Upgrade: "websocket" }) {
+    const req = new Request("https://local.test/ws?" + query, { headers });
+    return (await worker.fetch(req, {})).status;
+  }
+  expect(await status("matchId=demo", {})).toBe(426);
+  expect(await status("matchId=other")).toBe(404);
+  expect(await status("matchId=demo&since=-1")).toBe(400);
+  expect(await status("matchId=demo&since=1&since=2")).toBe(400);
+  expect(due).toBeNull();
+});
+
+test("a manual delivery reschedules the clock and the previous alarm cannot duplicate it", async () => {
+  await snapshot();
+  const oldDue = due;
+  clock.mockReturnValue(2400);
+  const res = await coordinator.fetch(new Request("https://local.test/api/matches/demo/simulate", { method: "POST" }));
+  const { ball } = await res.json();
+  expect(ball.seq).toBe(1);
+  expect(due).toBe(5200);
+  clock.mockReturnValue(oldDue);
+  await coordinator.alarm();
+  expect((await snapshot()).recent).toEqual([ball]);
+  await tick();
+  expect((await snapshot()).recent.map(b => b.seq)).toEqual([1, 2]);
+});
+
+test("a fresh timeline starts at the new cycle", async () => {
+  await snapshot();
+  for (let i = 0; i < 61; i++) await tick();
+  expect((await snapshot()).recent.map(b => b.seq)).toEqual([61]);
 });

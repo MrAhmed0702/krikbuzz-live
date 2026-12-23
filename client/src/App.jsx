@@ -1,70 +1,116 @@
 import { useEffect, useState } from "react";
-import pitch from "./pitch.svg";
+import { watchDemo } from "./feed.js";
+import { getScoreboard } from "../../server/src/cricket/scoring.js";
+import { getMatchResult, getTarget } from "../../server/src/cricket/match.js";
+import Account from "./Account.jsx";
 
-const messages = {
-  checking: "Checking the API…",
-  ready: "API connected",
-  error: "Connection failed",
-};
+const results = { TEAM_A_WON: "Ahmedabad won", TEAM_B_WON: "Mumbai won", TIE: "Match tied" };
+
+function outcome(ball) {
+  if (ball.isWicket) return ["W", "Wicket", "out"];
+  if (ball.deliveryType === "wide") return ["Wd", "Wide · 1 extra", "extra"];
+  if (ball.deliveryType === "no-ball") return ["Nb", "No-ball · " + (1 + ball.batterRuns) + " total", "extra"];
+  if (ball.batterRuns === 0) return ["•", "Dot ball", ""];
+  if (ball.batterRuns === 4) return ["4", "Four", "four"];
+  if (ball.batterRuns === 6) return ["6", "Six", "six"];
+  return [ball.batterRuns, ball.batterRuns === 1 ? "Single" : ball.batterRuns + " runs", ""];
+}
+
+function Chip({ ball }) {
+  const [label, title, style] = outcome(ball);
+  return <span className={"chip " + style} title={title} aria-label={title}>{label}</span>;
+}
+
+function Score({ match, recent }) {
+  const board = getScoreboard(match.score);
+  const target = getTarget(match);
+  const remaining = match.oversPerInnings * 6 - match.score.legalBalls;
+  const last = recent.at(-1);
+  const over = recent.filter(b => b.innings === last.innings && b.over === last.over);
+  return <section className="score panel" aria-label="Live score">
+    <div className="art">
+      <p className="label">{target ? "2nd innings" : "1st innings"} · {match.oversPerInnings} overs</p>
+      <h2>{match.batting.teamName}</h2>
+      <div className="total"><strong>{board.score}</strong><span>{board.overs} ov</span></div>
+    </div>
+    <div className="strip">
+      <div><span>Run rate</span><b>{board.runRate}</b></div>
+      <div><span>Legal balls</span><b>{match.score.legalBalls}</b></div>
+      <div><span>Extras</span><b>{match.batting.extras}</b></div>
+      <div><span>Target</span><b>{target ?? "—"}</b></div>
+    </div>
+    <p className="chase">{results[getMatchResult(match)] ?? (target
+      ? "Mumbai need " + (target - match.score.totalRuns) + " from " + remaining + " balls"
+      : "Mumbai Strikers will bat second")}</p>
+    <div className="over">
+      <span className="label">{last ? "Over " + last.over + " · Inn " + last.innings : "First ball due"}</span>
+      {over.map(ball => <Chip key={ball.seq} ball={ball} />)}
+    </div>
+  </section>;
+}
+
+function Batting({ card, score }) {
+  return <section className="panel card">
+    <div className="row"><h2>{card.teamName}</h2><b>{getScoreboard(score).score}</b></div>
+    <table aria-label={card.teamName + " batting"}>
+      <thead><tr>{["Batter","R","B","4s","6s","SR"].map(key => <th key={key}>{key}</th>)}</tr></thead>
+      <tbody>{card.batters.map((b,i) => <tr key={b.id}>
+        <th scope="row">{b.name}{card.strikerIndex === i ? " *" : b.isOut ? " (out)" : ""}</th>
+        <td>{b.runs}</td><td>{b.ballsFaced}</td><td>{b.fours}</td><td>{b.sixes}</td>
+        <td>{b.ballsFaced ? (100 * b.runs / b.ballsFaced).toFixed(1) : "—"}</td>
+      </tr>)}</tbody>
+    </table>
+    <p className="note">{card.strikerIndex !== null && "* On strike · "}Extras {card.extras} · {getScoreboard(score).overs} overs</p>
+  </section>;
+}
+
+function Timeline({ recent, match }) {
+  const [filter, setFilter] = useState("All");
+  const shown = recent.filter(ball => filter === "All" || (filter === "Wickets" ? ball.isWicket : ball.batterRuns >= 4));
+  return <section className="panel timeline">
+    <div className="row"><h2>Ball by ball</h2><span className="label">Latest first</span></div>
+    <div className="filters">
+      {["All","Boundaries","Wickets"].map(label => <button key={label} aria-pressed={filter === label}
+        onClick={() => setFilter(label)}>{label}</button>)}
+    </div>
+    <ol tabIndex={0} aria-label="Latest 80 deliveries in this match">
+      {shown.toReversed().map(ball => {
+        const card = ball.teamId === match.batting.teamId ? match.batting : match.firstInningsBatting;
+        const batter = card?.batters.find(b => b.id === ball.strikerId);
+        const board = getScoreboard(ball.score);
+        return <li key={ball.seq}>
+          <div className="stamp">{board.overs}<small>#{ball.seq}</small></div>
+          <Chip ball={ball} />
+          <div className="detail"><b>{outcome(ball)[1]}</b><small>{batter?.name} · Inn {ball.innings}</small></div>
+          <b>{board.score}</b>
+        </li>;
+      })}
+      {!shown.length && <li>No {filter === "All" ? "deliveries" : filter.toLowerCase()} yet.</li>}
+    </ol>
+    <p className="note">Up to 80 recent deliveries · Overs shown after each ball</p>
+  </section>;
+}
 
 export default function App() {
-  const [status, setStatus] = useState("checking");
-  const [attempt, setAttempt] = useState(0);
-
-  useEffect(() => {
-    const controller = new AbortController();
-
-    async function checkHealth() {
-      setStatus("checking");
-      try {
-        const response = await fetch("/api/health", {
-          signal: AbortSignal.any([controller.signal, AbortSignal.timeout(8000)]),
-          cache: "no-store",
-        });
-        const data = await response.json();
-        setStatus(response.ok && data.status === "ok" ? "ready" : "error");
-      } catch {
-        if (!controller.signal.aborted) setStatus("error");
-      }
-    }
-
-    checkHealth();
-    return () => controller.abort();
-  }, [attempt]);
-
-  return (
-    <main className="grid min-h-dvh place-items-center p-5 sm:p-10">
-      <section className="w-full max-w-md overflow-hidden rounded-3xl bg-white shadow-lg">
-        <header className="pitch">
-          <img src={pitch} alt="" className="w-full" />
-          <h1 className="absolute top-5 left-5 text-xl min-[380px]:top-6 min-[380px]:left-7 min-[380px]:text-2xl font-bold tracking-tight">
-            Krikbuzz <span>Live</span>
-          </h1>
-        </header>
-        <div className="space-y-5 p-7 sm:p-8">
-          <div>
-            <p className="font-mono text-xs font-bold tracking-widest uppercase">Connection check</p>
-            <h2 role="status" className="mt-2 text-3xl font-semibold tracking-tight">
-              {messages[status]}
-            </h2>
-          </div>
-          <p className="text-sm leading-6 text-slate-600">
-            {status === "error"
-              ? "Check that the development server is running, then try again."
-              : "This checks the match API. The simulator and live scores are still in development."}
-          </p>
-          <div className="flex flex-wrap items-center justify-between gap-4 border-t border-slate-200 pt-5">
-            <a className="font-mono text-sm underline underline-offset-4" href="/api/health">
-              GET /api/health
-            </a>
-            <button type="button" disabled={status === "checking"}
-              onClick={() => setAttempt(value => value + 1)}
-              className="min-h-11 cursor-pointer rounded-full bg-emerald-950 px-5 text-sm font-semibold text-white hover:bg-emerald-800 disabled:opacity-60">
-              {status === "error" ? "Try again" : "Check again"}
-            </button>
-          </div>
+  const [status, setStatus] = useState("Connecting");
+  const [view, setView] = useState(null);
+  useEffect(() => watchDemo(setView, setStatus), []);
+  const match = view?.match;
+  return <>
+    <header><nav className="row"><h1>Krikbuzz <em>Live</em></h1><Account /></nav></header>
+    <main>
+      <div className="row meta">
+        <span className="label">Demo match {match?.cycle} {match && "· #" + match.score.lastSeq}</span>
+        <span role="status" className={status === "Live" ? "live" : "waiting"}>{status}</span>
+      </div>
+      {match ? <div className="layout">
+        <div className="stack">
+          <Score {...view} />
+          <Batting card={match.batting} score={match.score} />
+          {match.firstInningsBatting && <Batting card={match.firstInningsBatting} score={match.firstInningsScore} />}
         </div>
-      </section>
+        <Timeline {...view} />
+      </div> : <p>{status === "Reconnecting" ? "Match unavailable. Retrying automatically…" : "Loading the scoreboard…"}</p>}
     </main>
-  );
+  </>;
 }

@@ -9,7 +9,28 @@
 | React and Cloudflare Worker | Deployed on 22 December. The page checks `GET /api/health` and supports retries. |
 | Scoring engine | Used by both the local match coordinator and the CLI. |
 | AI feasibility benchmark | A standalone runner evaluates synthetic cases. The application makes no model calls. |
-| Match services | Local Durable Object alarms drive SQLite writes and two HTTP read routes. Public verification, WebSockets and fan features are pending. |
+| Match services | Local Durable Object alarms drive SQLite writes and two HTTP read routes. The local scoreboard also consumes a read-only WebSocket feed. Public verification, predictions and chat are pending. |
+
+## Local match and account flow
+
+```mermaid
+flowchart TD
+    UI[React match centre] -->|Snapshot and socket| Worker
+    UI -->|Credentials or Bearer| Worker
+    Worker -->|Signup, login, session lookup| Accounts
+    Accounts --> Users[(Fans and sessions)]
+    Worker -->|Viewer reads and verified admin actions| MatchCoordinator
+    MatchCoordinator --> Deliveries[(Deliveries)]
+    MatchCoordinator -->|Replay and live events| UI
+```
+
+The match snapshot includes the last 80 persisted deliveries from the current cycle in ascending order. The React feed retains those events alongside the match and appends only successfully applied events. A new cycle clears the old timeline. The screen reverses a copy for display and filters locally. Full history stays available at the balls endpoint.
+
+A separate SQLite-backed Accounts object owns normalized, unique fan emails, generated IDs, password salts and hashes, expiring sessions and a one-minute IP throttle. Signup rejects role assignment and reserves the configured admin email. The admin identity is configured separately through Worker secrets. The local setup script uses a random password and stores only its verifier. Password derivation uses Web Crypto PBKDF2 with SHA-256, 600,000 iterations and a random 16-byte salt.
+
+The Worker checks a one-hour HS256 JWT with jose via Accounts, including issuer, audience, subject, expiry and session ID. Sessions can be revoked on logout. The server obtains the role from the account lookup. Browser tokens in sessionStorage survive a tab refresh but are accessible to page scripts. Avoid untrusted scripts and raw HTML. The demo limits authentication to 20 attempts per IP per minute. A single account object is simple for this demo and may bottleneck larger deployments. Email verification, account recovery and production CPU limits remain open.
+
+Only an authenticated admin can request a manual ball. The Worker discards the submitted body. The coordinator runs the same generation, transaction and broadcast path as an alarm. Each manual delivery sets a new due time. An earlier scheduled alarm arriving early is rescheduled. Repeated manual actions are distinct requests, so verify the timeline after a timeout before retrying.
 
 ## Deployed request path
 
@@ -30,7 +51,7 @@ sequenceDiagram
     end
 ```
 
-[App.jsx](client/src/App.jsx) starts the request on mount and on retry. It cancels stale requests and limits each attempt to eight seconds. [Wrangler](wrangler.jsonc) routes `/api/*` and `/ws` to the Worker first. The [handler](server/src/index.js) serves the health response with `Cache-Control: no-store`, returns 405 for another method on that path and 404 for unknown paths. Routing `/ws` to the Worker does not establish a WebSocket connection.
+The diagram describes the health-only deployment from 22 December. [Wrangler](wrangler.jsonc) routes `/api/*` and `/ws` to the Worker first. The [handler](server/src/index.js) serves the health response with `Cache-Control: no-store`, returns 405 for another method on that path and 404 for unknown paths. The local Worker forwards valid demo upgrades to the coordinator.
 
 The client entry is [main.jsx](client/src/main.jsx). The HTML shell and Vite configuration sit at the root. The optional local Worker inspector is disabled because port discovery failed in the isolated test environment.
 
@@ -156,7 +177,7 @@ The [local demo](scripts/simulate-match.mjs) passes each ball to `applyMatchDeli
 
 ## Target match architecture
 
-The coordinator, generator, SQLite and HTTP replay run locally. Broadcasting, buffering, AI and predictions in this design remain planned.
+The coordinator, generator, SQLite and HTTP replay run locally. Local broadcasting and replay are implemented. AI and predictions remain planned.
 
 ```mermaid
 flowchart TD
@@ -194,10 +215,10 @@ The Worker routes requests for `demo` to one Durable Object, the match coordinat
 1. **Generate once.** A scheduled alarm checks the stored due time. A retry for an already processed tick must not create a second delivery. The local test forces scheduling to fail and checks that the insert rolls back.
 2. **Persist before sending.** Validate the event and commit it with its resulting score. Only then publish the delivery. A viewer who missed the broadcast can recover it from the committed history.
 3. **Resume from a matching snapshot.** A fresh viewer receives the score and its sequence together. A returning viewer who still has the state at event 41 requests `/ws?matchId=demo&since=41`.
-4. **Handle overlap.** Register the socket for buffering before reading the latest committed sequence. Replay through that point, discard overlap and drain newer events in order before switching to live delivery.
+4. **Handle overlap.** Register the socket and synchronously send SQLite rows through the captured sequence. No await separates registration, replay and the ready frame. The client buffers later events until earlier ones are applied.
 5. **Serialize predictions.** Validate the target and insert a unique pick before the first delivery of the over. Settle each accepted pick once. Confirm over numbering, partial overs and the three-point rule before finalizing settlement.
 
-The planned connection layer will handle duplicates and gaps before passing a delivery to the strict scorer.
+The [client](client/src/feed.js) handles duplicates and gaps before passing a delivery to the strict scorer.
 
 | Incoming sequence | Connection layer action |
 |---|---|
@@ -205,13 +226,15 @@ The planned connection layer will handle duplicates and gaps before passing a de
 | `seq === lastSeq + 1` | Apply the next event. Advance the cursor only on success. |
 | `seq > lastSeq + 1` | Buffer the later event and request the missing range. Keep the last contiguous cursor. |
 
-**Recovery test to run.** Disconnect after event 41. Commit events 42–44, then publish 45 during replay. Verify that the viewer applies 42, 43, 44 and 45 once each, in order, and ends with the same score as a continuously connected viewer.
+**Recovery.** The unit test injects 45 before 42–44 and repeats 42 and 45. The final state matches uninterrupted play. Live gaps trigger a reconnect with the last contiguous sequence. The ready frame carries the inclusive replay boundary in `through`. A fresh page takes a new HTTP snapshot. An interrupted page retains its state in memory.
+
+**Limits.** The coordinator queues at most 256 historical balls per connection. Close code 4008 asks the client to continue from its updated cursor. Code 4009 refreshes a snapshot after a server reset. A 15-second silence triggers reconnect for this scheduled demo. Retry delays include jitter and cap at 10 seconds. The coordinator uses Cloudflare's hibernation API to enumerate sockets. One broadcast costs O(viewers). Slow-reader pressure, long outages and production latency still need testing.
 
 ### Authentication and client behaviour
 
-The server will verify bearer credentials and roles on protected requests. The demo admin may control synthetic matches only. Keep service credentials separate from demo logins. Enforce chat limits per fan and authorize requests before spending AI quota.
+The server verifies bearer credentials and roles for simulation. The demo admin may control synthetic matches only. Keep service credentials separate from demo logins. Enforce chat limits per fan and authorize requests before spending AI quota.
 
-The planned React match screen combines the score, recent deliveries, predictions, standings, chat and Ask. A single hook will manage connection state and ordered events. Show loading, empty, stale, reconnecting and error states. Preserve keyboard focus and avoid announcing every feed update to screen readers.
+The React match screen shows live scores, batting cards and recent deliveries. Predictions, standings, chat and Ask are planned. Show loading, empty, stale, reconnecting and error states. Preserve keyboard focus and avoid announcing every feed update to screen readers.
 
 ### AI feasibility and planned integration
 

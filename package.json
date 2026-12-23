@@ -8,12 +8,15 @@
   },
   "scripts": {
     "dev": "vite",
+    "setup:local": "node scripts/setup-local.mjs",
+    "check:sockets": "node scripts/check-sockets.mjs",
     "test": "vitest run",
     "build": "vite build",
     "preview": "vite preview",
     "check": "npm run test && npm run build"
   },
   "dependencies": {
+    "jose": "^6.3.1",
     "react": "19.3.1",
     "react-dom": "19.3.1"
   },
