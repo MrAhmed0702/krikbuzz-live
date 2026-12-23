@@ -29,7 +29,13 @@ export class MatchCoordinator {
     const [last] = this.sql.exec(
       "SELECT seq, cycle_start, due_at FROM deliveries ORDER BY seq DESC LIMIT 1",
     );
-    this.dueAt = last?.due_at ?? 0;
+    // Only admin transitions write this row. Later deliveries own their deadline.
+    this.sql.exec(`CREATE TABLE IF NOT EXISTS simulation (
+      id INTEGER PRIMARY KEY CHECK(id=1), paused INTEGER, seq INTEGER, deadline INTEGER)`);
+    const [control] = this.sql.exec("SELECT * FROM simulation WHERE id=1");
+    this.paused = control?.paused === 1;
+    this.dueAt = control && control.seq === (last?.seq ?? 0)
+      ? control.deadline : last?.due_at ?? 0;
     this.cycleStart = last?.cycle_start ?? 1;
     this.match = createMatch();
     if (last) {
@@ -52,6 +58,9 @@ export class MatchCoordinator {
 
   async fetch(request) {
     const path = new URL(request.url).pathname;
+    if (request.method === "POST" && path.startsWith("/api/matches/demo/simulation/")) {
+      return this.control(path.split("/").at(-1));
+    }
     if (path.endsWith("/leaderboard") || path.endsWith("/predictions")) {
       const { user, pick } = request.method === "POST" ? await request.json() : {};
       if (path.endsWith("/leaderboard"))
@@ -65,7 +74,7 @@ export class MatchCoordinator {
       return Response.json({ ball }, { headers });
     }
     // A first read starts the clock. Later readers never postpone an alarm.
-    if ((await this.storage.getAlarm()) === null) {
+    if (!this.paused && (await this.storage.getAlarm()) === null) {
       await this.storage.setAlarm(this.dueAt || Date.now() + INTERVAL_MS);
     }
 
@@ -127,7 +136,29 @@ export class MatchCoordinator {
     socket.close(1011, "Connection error");
   }
 
+  async control(action) {
+    const seq = this.match.score.lastSeq;
+    let deadline = await this.storage.getAlarm();
+    if ((action === "pause" && (!this.paused || deadline !== null)) ||
+        (action === "start" && (this.paused || deadline === null))) {
+      const paused = action === "pause";
+      const next = paused ? 0 : Date.now() + INTERVAL_MS;
+      await this.storage.transaction(async () => {
+        this.sql.exec("INSERT OR REPLACE INTO simulation VALUES (1, ?, ?, ?)",
+          Number(paused), seq, next);
+        if (paused) await this.storage.deleteAlarm();
+        else await this.storage.setAlarm(next);
+      });
+      this.paused = paused;
+      this.dueAt = next;
+      deadline = next || null;
+    }
+    const mode = this.paused ? "Paused" : deadline === null ? "Idle" : "Running";
+    return Response.json({ mode, seq, nextAt: deadline }, { headers });
+  }
+
   async alarm() {
+    if (this.paused) return;
     await this.advance(false);
   }
 
@@ -143,7 +174,7 @@ export class MatchCoordinator {
     const ball = generateDelivery(before);
     const next = applyMatchDelivery(before, ball);
     const cycleStart = restart ? ball.seq : this.cycleStart;
-    const dueAt = now + INTERVAL_MS;
+    const dueAt = this.paused ? 0 : now + INTERVAL_MS;
 
     // A final first-innings ball belongs to the side that just finished batting.
     const score = before.phase !== next.phase && ball.innings === 1
@@ -160,7 +191,7 @@ export class MatchCoordinator {
         "INSERT INTO deliveries (seq, cycle_start, due_at, event) VALUES (?, ?, ?, ?)",
         ball.seq, cycleStart, dueAt, payload,
       );
-      await this.storage.setAlarm(dueAt);
+      if (!this.paused) await this.storage.setAlarm(dueAt);
     });
 
     // A failed transaction must leave the in-memory score unchanged too.

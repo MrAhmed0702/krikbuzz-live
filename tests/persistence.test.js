@@ -16,6 +16,7 @@ beforeEach(() => {
         return Object.assign(rows, { toArray: () => rows });
       },
     },
+    deleteAlarm: async () => { due = null; },
     getAlarm: async () => due,
     setAlarm: async (time) => { due = time; },
     async transaction(run) {
@@ -240,4 +241,39 @@ test("reject invalid and distant picks and void a short chase", async () => {
   await tick(0.4);
   expect(db.prepare("SELECT state FROM picks").get().state).toBe("void");
   expect((await standings()).next).toBeNull();
+});
+
+async function control(action) {
+  const response = await coordinator.fetch(new Request(
+    "https://local.test/api/matches/demo/simulation/" + action, { method: "POST" }));
+  return response.json();
+}
+
+test("pause survives reads, late alarms, a manual ball and restart", async () => {
+  await snapshot();
+  await control("pause");
+  await control("pause");
+  await coordinator.alarm();
+  expect((await snapshot()).lastSeq).toBe(0);
+  await coordinator.fetch(new Request("https://local.test/api/matches/demo/simulate", { method: "POST" }));
+  coordinator = new MatchCoordinator({ storage, getWebSockets: () => [] });
+  await coordinator.alarm();
+  expect((await snapshot()).lastSeq).toBe(1);
+  expect(await control("status")).toEqual({ mode: "Paused", seq: 1, nextAt: null });
+  expect(due).toBeNull();
+  clock.mockReturnValue(50000);
+  await control("start");
+  clock.mockReturnValue(51000);
+  await control("start");
+  coordinator = new MatchCoordinator({ storage, getWebSockets: () => [] });
+  await coordinator.alarm();
+  expect(due).toBe(52800);
+  expect((await snapshot()).lastSeq).toBe(1);
+  await tick();
+  expect((await snapshot()).lastSeq).toBe(2);
+});
+
+test("anonymous clients cannot control the clock", async () => {
+  for (const action of ["pause", "start", "status"])
+    expect((await request("/demo/simulation/" + action, "POST")).status).toBe(401);
 });

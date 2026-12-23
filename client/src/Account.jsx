@@ -53,14 +53,17 @@ export default function Account({ session, setSession }) {
     } finally { setBusy(false); }
   }
 
-  async function action(logout) {
+  async function action(command) {
+    const logout = command === "logout";
     setBusy(true);
     setMessage("");
     try {
-      const result = await request(logout ? "/api/auth/logout" : "/api/matches/demo/simulate", session.token);
+      const result = await request(logout ? "/api/auth/logout" : "/api/matches/demo/" + command, session.token);
       if (logout) {
         clear();
         dialog.current.close();
+      } else if (result.mode) {
+        setMessage(result.mode + " · Last delivery #" + result.seq);
       } else setMessage("Recorded delivery #" + result.ball.seq);
     } catch (error) {
       if (error.status === 401) clear();
@@ -82,8 +85,16 @@ export default function Account({ session, setSession }) {
       {session ? <>
         <p className="identity">{session.user.name} · {session.user.role}<br/>{session.user.email}</p>
         {session.user.role === "admin" &&
-          <button className="primary" disabled={busy} onClick={() => action(false)}>Simulate one ball</button>}
-        <button disabled={busy} onClick={() => action(true)}>Sign out</button>
+          <>
+            <p>Controls affect everyone watching this demo. Pause to step one ball at a time.</p>
+            <div className="filters">
+              <button disabled={busy} onClick={() => action("simulation/status")}>Check status</button>
+              <button disabled={busy} onClick={() => action("simulation/pause")}>Pause</button>
+              <button disabled={busy} onClick={() => action("simulation/start")}>Start / resume</button>
+            </div>
+            <button className="primary" disabled={busy} onClick={() => action("simulate")}>Simulate one ball</button>
+          </>}
+        <button disabled={busy} onClick={() => action("logout")}>Sign out</button>
       </> : <form onSubmit={submit}>
         {signup && <label>Name<input name="name" autoComplete="name" maxLength={50} required /></label>}
         <label>Email<input name="email" type="email" autoComplete="email" required /></label>

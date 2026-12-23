@@ -4,7 +4,8 @@ export { MatchCoordinator } from "./match-coordinator.js";
 export default {
   async fetch(request, env) {
     const { pathname, searchParams } = new URL(request.url);
-    const simulate = pathname === "/api/matches/demo/simulate";
+    const simulate = ["simulate", "simulation/start", "simulation/pause", "simulation/status"]
+      .some(action => pathname === "/api/matches/demo/" + action);
     const auth = ["/api/auth/signup", "/api/auth/login", "/api/auth/me", "/api/auth/logout"].includes(pathname);
     const predict = pathname === "/api/matches/demo/predictions";
     const board = pathname === "/api/matches/demo/leaderboard";
