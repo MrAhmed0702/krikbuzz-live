@@ -1,0 +1,149 @@
+import { DatabaseSync } from "node:sqlite";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import worker, { MatchCoordinator } from "../server/src/index.js";
+
+// Real SQLite, with the Worker namespace, alarm clock and transaction API simulated.
+let db, storage, coordinator, due, clock, random;
+beforeEach(() => {
+  db = new DatabaseSync(":memory:");
+  due = null;
+  clock = vi.spyOn(Date, "now").mockReturnValue(1000);
+  random = vi.spyOn(Math, "random").mockReturnValue(0);
+  storage = {
+    sql: {
+      exec(query, ...values) {
+        const rows = db.prepare(query).all(...values);
+        return Object.assign(rows, { toArray: () => rows });
+      },
+    },
+    getAlarm: async () => due,
+    setAlarm: async (time) => { due = time; },
+    async transaction(run) {
+      const previous = due;
+      db.exec("BEGIN");
+      try {
+        await run();
+        db.exec("COMMIT");
+      } catch (error) {
+        db.exec("ROLLBACK");
+        due = previous;
+        throw error;
+      }
+    },
+  };
+  coordinator = new MatchCoordinator({ storage });
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  db.close();
+});
+
+function request(path, method = "GET") {
+  const env = { MATCHES: { getByName: id => id === "demo" ? coordinator : null } };
+  return worker.fetch(new Request("https://local.test/api/matches" + path, { method }), env);
+}
+
+async function snapshot() {
+  const response = await request("");
+  expect(response.headers.get("Cache-Control")).toBe("no-store");
+  return (await response.json()).matches[0];
+}
+
+async function history(since) {
+  const response = await request("/demo/balls?since=" + since);
+  expect(response.status).toBe(200);
+  return (await response.json()).balls;
+}
+
+async function tick(roll = 0) {
+  clock.mockReturnValue(due);
+  random.mockReturnValue(roll);
+  due = null;
+  await coordinator.alarm();
+}
+
+test("first read schedules once, later readers cannot move the clock", async () => {
+  expect(await snapshot()).toMatchObject({ id: "demo", lastSeq: 0 });
+  expect(due).toBe(3800);
+  clock.mockReturnValue(2000);
+  expect(await history(0)).toEqual([]);
+  expect(due).toBe(3800);
+});
+
+test.each(["", "-1", "1.5", "1e3", "4&since=6", "9007199254740992"])(
+  "rejects cursor %s before starting the simulator", async value => {
+    expect((await request("/demo/balls?since=" + value)).status).toBe(400);
+    expect(due).toBeNull();
+  },
+);
+
+test("unknown matches and writes cannot start a simulator", async () => {
+  expect((await request("/other/balls")).status).toBe(404);
+  expect((await request("/demo/balls", "POST")).status).toBe(405);
+  expect((await request("/demo/simulate", "POST")).status).toBe(404);
+  expect(due).toBeNull();
+});
+
+test("restart recovers the seven-event example with the correct batting card", async () => {
+  await snapshot();
+  for (const roll of [0.4, 0, 0.75, 0, 0.4, 0.93, 0.6]) await tick(roll);
+  const before = await snapshot();
+  expect(before.scoreboard).toEqual({ score: "9/0", overs: "1.0", runRate: "9.00" });
+  random.mockImplementation(() => { throw new Error("Never reroll history"); });
+  coordinator = new MatchCoordinator({ storage });
+  expect(await snapshot()).toEqual(before);
+  const balls = await history(5);
+  expect(balls.map(b => b.seq)).toEqual([6, 7]);
+  expect(balls[0]).toMatchObject({ type: "ball", deliveryType: "wide", score: { legalBalls: 5 } });
+  expect(balls[1].score).toEqual(before.score);
+  expect(await history(7)).toEqual([]);
+  expect(await history(99)).toEqual([]);
+});
+
+test("a duplicate early alarm after restart cannot score twice", async () => {
+  await snapshot();
+  await tick();
+  const scheduled = due;
+  coordinator = new MatchCoordinator({ storage });
+  await coordinator.alarm();
+  expect(due).toBe(scheduled);
+  expect(await history(0)).toHaveLength(1);
+});
+
+test("a scheduling failure rolls back the event and leaves memory unchanged", async () => {
+  const initial = await snapshot();
+  vi.spyOn(storage, "setAlarm").mockRejectedValueOnce(new Error("alarm failed"));
+  await expect(tick()).rejects.toThrow("alarm failed");
+  expect(await snapshot()).toEqual(initial);
+  expect(await history(0)).toEqual([]);
+  await tick();
+  expect((await snapshot()).lastSeq).toBe(1);
+});
+
+test("last first-innings delivery keeps its own score as the chase starts", async () => {
+  await snapshot();
+  for (let i = 0; i < 30; i++) await tick(0.4);
+  const [last] = await history(29);
+  const chase = await snapshot();
+  expect(last.score).toEqual(chase.firstInningsScore);
+  expect(chase.score.totalRuns).toBe(0);
+  expect(chase.target).toBe(31);
+  coordinator = new MatchCoordinator({ storage });
+  expect(await snapshot()).toEqual(chase);
+});
+
+test("history crosses cycles and stream chunks, stopping at the captured sequence", async () => {
+  await snapshot();
+  for (let i = 0; i < 130; i++) await tick();
+  const response = await request("/demo/balls");
+  await tick();
+  const { balls } = await response.json();
+  expect(balls.map(b => b.seq)).toEqual(Array.from({ length: 130 }, (_, i) => i + 1));
+  expect(balls[60]).toMatchObject({ cycle: 2, seq: 61, innings: 1 });
+  const current = await snapshot();
+  expect(current).toMatchObject({ cycle: 3, lastSeq: 131 });
+  coordinator = new MatchCoordinator({ storage });
+  expect(await snapshot()).toEqual(current);
+  expect((await history(130))[0].seq).toBe(131);
+});

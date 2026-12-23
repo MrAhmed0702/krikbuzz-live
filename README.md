@@ -8,7 +8,7 @@ Krikbuzz Live is a mobile cricket match centre for fans who lose connection mid-
 
 - **Deployed on 22 December.** The React page checks the Cloudflare Worker and displays **API connected** when the health request succeeds.
 - **Tested locally.** The [generator](server/src/cricket/generator.js) produces deliveries for the [match controller](server/src/cricket/match.js) and [scoring engine](server/src/cricket/scoring.js). The local demo tracks both batting cards, plays both innings and verifies replay in memory. The deployed build covers the connection check only.
-- **Next integration step.** Store deliveries and their resulting scores together, then verify that a reconnecting viewer reaches the same score as a continuously connected viewer.
+- **Local match API.** One SQLite-backed Durable Object generates and stores balls after the first match read. The [replay check](scripts/check-match.mjs) compares a recovered match with a fresh snapshot. Public verification and WebSocket delivery are pending.
 
 ## Setup
 
@@ -22,16 +22,17 @@ npm run dev
 
 Open the URL printed by Vite. Select **Check again** to repeat the health check or follow **GET /api/health** to see `{"status":"ok"}`. Stop the server with Ctrl+C. After a successful build, `npm run preview` starts a local preview.
 
-The local app and automated tests need no Cloudflare account, database, API key or environment file. See [.env.example](.env.example). Keep future Worker secrets in an ignored `.dev.vars` locally and the host's secret store in production.
+Local SQLite runs inside the Cloudflare development environment. No external database, account, API key or environment file is required. See [.env.example](.env.example). Keep future Worker secrets in an ignored `.dev.vars` locally and the host's secret store in production.
 
 ## Tests and build
 
 `npm test` runs Vitest. `npm run build` builds the React client and Worker. `npm run check` runs the tests first and starts the build only if they pass.
 
-The local batting revision passed **229 tests** and both builds.
+The local persistence revision passed **242 tests** and both builds using Node.js 24.
 
 | Test suite | Passed | What it checks |
 |---|---:|---|
+| [Persistence](tests/persistence.test.js) | 13 | Real SQLite with simulated alarms, HTTP reads, cursor validation, rollback, cycle changes and restart |
 | [Batting](tests/batting.test.js) | 27 | Player identity, scoring, strike changes, dismissals, tied leaders and replay |
 | [Delivery generation](tests/generator.test.js) | 24 | Weighted outcomes, boundary values, event metadata and replay from a snapshot |
 | [Match lifecycle](tests/match.test.js) | 23 | Innings changes, chases, results, cycle restarts and replay |
@@ -42,6 +43,22 @@ The local batting revision passed **229 tests** and both builds.
 Run the scoring tests alone with `npm test -- tests/scoring.test.js`. The replay test saves the score at sequence 3 (10/0), applies events 4–8 and checks that the result matches uninterrupted processing (19/1 after 1.0 overs).
 
 The [AI benchmark](ai-check/README.md) is separate from the application. Run `node ai-check/run.mjs offline` to inspect sample data without calling a model. The optional live modes require a Cloudflare account and consume AI quota.
+
+## Check the persistent match API
+
+With `npm run dev` running, open `/api/matches` on the local origin. The first match request starts the clock. Reading the health endpoint alone leaves it idle. The home page still shows the connection check.
+
+In another terminal, substitute the origin Vite printed if the port differs.
+
+```sh
+node scripts/check-match.mjs http://localhost:5173
+```
+
+The script saves the demo state, makes no requests for 12 seconds, then compares a new snapshot with replay from the saved sequence. It reports the largest gap between returned balls. For a longer check close all viewers and pass `1200` as the second argument. A matching replay and a timely feed are separate checks.
+
+- `GET /api/matches` returns `{matches: [...]}`. Each entry includes `id`, `lastSeq`, the numeric score, formatted scoreboard, batting cards, phase, target and result.
+- `GET /api/matches/demo/balls?since=5` returns `{balls: [...]}` in ascending order starting at 6 if available. Omitting the cursor requests the full history. Use a recent cursor for routine checks.
+- Stop Vite and restart it in the same project with the same command. Verify that the last stored sequence and scores survive. A stopped local server produces no deliveries. Keep the ignored `.wrangler` directory for this test.
 
 ## Simulate a match locally
 
@@ -95,7 +112,7 @@ console.log(getScoreboard(recovered));
 
 Expected output is `{ score: '9/0', overs: '1.0', runRate: '9.00' }`. The assertions throw if replay loses an event or produces a different state.
 
-**Pending integration checks.** Persist all seven events, reconnect over WebSocket from sequence 5, apply 6 and 7 once each in order, and settle the prediction in bucket `6-10`.
+**Local persistence check.** The SQLite test stores all seven events and retrieves 6 and 7 after a simulated restart. WebSocket recovery and settlement in bucket `6-10` are pending.
 
 ## Feature status
 
@@ -103,7 +120,7 @@ Expected output is `{ score: '9/0', overs: '1.0', runRate: '9.00' }`. The assert
 |---|---|---|---|
 | Health | GET /api/health | Verified in production | HTTP 200, exact JSON response and incognito access verified |
 | M1 | Sign-up, login and roles | Planned | Bearer auth and server rejection of fan simulation |
-| M2 | Scoring and storage | Simulation and replay tested in memory | Verify stored events reconstruct the same score after a restart |
+| M2 | Scoring and storage | Local SQLite, scheduled simulation and HTTP replay | Verify public cadence, restart recovery and the viewer scoreboard |
 | M3 | WebSocket delivery | Planned | 50 clients receive every live ball within one second, ordered reconnect |
 | M4 | Predictions and leaderboard | Planned | One pick per fan and over, lock on start, settle once |
 | M5 | Chat | Planned | Live messages, 5 per 10 seconds, abusive text blocked with 422 |
@@ -122,7 +139,7 @@ Only publish intentionally public, disposable demo credentials scoped to synthet
 
 ## Target public contract
 
-Only `GET /api/health` is implemented in the [Worker](server/src/index.js). The other endpoints are planned. Match examples use ID `demo`.
+The [Worker](server/src/index.js) implements health, match listing and ball history. Only health has been verified publicly. The other routes are planned.
 
 | Transport and path | Input or guarantee |
 |---|---|
@@ -156,6 +173,7 @@ Review the account and dry-run output. To publish the build, run `npx wrangler d
 - Open the application in an incognito window and confirm **API connected**.
 - Check that `GET /api/health` returns HTTP 200 and `{"status":"ok"}`.
 - Check that `POST /api/health` returns 405 and an unknown API route returns 404.
+- After deploying the match API, **initialize the simulator** by running `node scripts/check-match.mjs https://YOUR-WORKER.workers.dev` with your own origin. Verify the binding, alarm activity and account usage. The simulator keeps scheduling new balls after viewers leave.
 
 ## AI usage log
 
@@ -171,9 +189,10 @@ Review the account and dry-run output. To publish the build, run `npx wrangler d
 | 23 Dec · ChatGPT / Codex | Model the match lifecycle and generate tests | Keep one phase, derive the target and result, and preserve delivery order across innings and cycles. | Reviewed local scenarios against the scoring module. Developer review pending. | 23 match tests and the full local check passed. At that revision, automatic generation and scheduling were pending. |
 | 23 Dec · ChatGPT / Codex | Generate synthetic deliveries and verify replay | Sample a single weighted outcome per event and capture innings and over before scoring. | Used the offline fixture mix. Developer review pending. | 24 generator tests, deterministic and random demos, and the full local check passed. Live scheduling remains pending. |
 | 23 Dec · ChatGPT / Codex | Track batter identity and strike changes | Record the pre-delivery pair, then update batting figures and rotate ends. | Fixed two fictional XIs and documented the simplified dismissal rules. Developer review pending. | 27 batting tests and the full local check passed. The CLI verifies both cards on replay. No live persistence yet. |
+| 23 Dec · ChatGPT / Codex | Persist the demo and recover after disconnection | One named coordinator, transactional event and alarm, snapshot plus ordered history | Developer review pending. Added a restart test and an HTTP replay check. | 13 new tests and both builds passed locally. Wrangler dry run detected MATCHES. Local preview resumed after a restart with a timing gap. Public behaviour remains unverified. |
 
 ## Known limitations
 
-- Scheduled delivery generation, persistent storage, WebSockets, authentication, predictions, chat and live AI features remain pending.
+- Public match deployment, the match UI, WebSockets, authentication, predictions, chat and integrated AI remain pending.
 - Delivery latency, recovery during live traffic and free-tier capacity require workload tests.
 - Confirm over numbering, partial-over settlement and the three-point prediction rule against the competition brief before submission.

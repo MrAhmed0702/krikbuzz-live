@@ -7,9 +7,9 @@
 | Component | Current behaviour |
 |---|---|
 | React and Cloudflare Worker | Deployed on 22 December. The page checks `GET /api/health` and supports retries. |
-| Scoring engine | Runs in memory under Vitest. The Worker does not yet import it or expose match routes. |
+| Scoring engine | Used by both the local match coordinator and the CLI. |
 | AI feasibility benchmark | A standalone runner evaluates synthetic cases. The application makes no model calls. |
-| Match services | A local script generates deliveries and verifies replay. Scheduling, persistence, WebSocket recovery and fan features remain planned. |
+| Match services | Local Durable Object alarms drive SQLite writes and two HTTP read routes. Public verification, WebSockets and fan features are pending. |
 
 ## Deployed request path
 
@@ -81,7 +81,7 @@ The [replay test](tests/scoring.test.js) processes eight events, including a wid
 
 The suite checks the expected score and equality between the two paths. A missing or repeated sequence throws. Applying one delivery takes O(1) time. Replaying k ordered events takes O(k) time and O(1) live scoring state, excluding the input history and any arrays created by the caller.
 
-The [seven-event example](README.md#first-acceptance-example) separately checks recovery after a wide on event 6. Both examples run in memory. Neither exercises a database restart or a network disconnect.
+The [seven-event example](README.md#first-acceptance-example) separately checks recovery after a wide on event 6. The scoring examples run in memory. A separate persistence test now exercises the seven-event example with SQLite and coordinator reconstruction.
 
 ## Match lifecycle
 
@@ -99,7 +99,7 @@ flowchart TD
 - `getTarget(match)` derives the first total plus one. `getMatchResult(match)` returns null until completion. A wide or no-ball can win a chase. The final score remains available until `startNextCycle(match)` advances the cycle and resets the innings.
 - A completed match rejects further balls. An active match rejects a restart. The controller delegates sequence and delivery validation to the scorer.
 
-**Replay boundary.** Capture cycle and innings from the state before applying a ball. The returned state can already belong to the next innings. A restart consumes no delivery sequence. The future coordinator must record the new cycle on its first delivery so a returning client can reproduce the restart before applying that ball. The tests exercise this step explicitly in memory.
+**Replay boundary.** Capture cycle and innings from the state before applying a ball. The returned state can already belong to the next innings. A restart consumes no delivery sequence. The coordinator records the new cycle on its first delivery so a returning client can reproduce the restart before applying that ball. The tests exercise this step explicitly in memory.
 
 ## Batter identity and strike rotation
 
@@ -129,11 +129,34 @@ The weights mirror the synthetic [commentary cases](ai-check/cases.mjs) without 
 
 Each generated event records the current cycle, innings, one-based over and next sequence. The over is `Math.floor(legalBalls / BALLS_PER_OVER) + 1` before scoring. At 0.5 overs both a wide and the following legal ball belong to over 1. A completed match requires an explicit restart before another draw.
 
-The [local demo](scripts/simulate-match.mjs) passes each ball to `applyMatchDelivery` and saves it in memory. Replay uses those saved events directly. The demo stops at the result and has a 500-event safety limit. The future coordinator must persist generated facts and the resulting state before any broadcast.
+The [local demo](scripts/simulate-match.mjs) passes each ball to `applyMatchDelivery` and saves it in memory. Replay uses those saved events directly. The demo stops at the result and has a 500-event safety limit. The Worker also uses this generator, with the persistent schedule below.
 
-## Proposed match architecture
+## Persistent match simulation
 
-The following design describes the next integration stages. Match coordination, storage, scheduling, WebSockets and AI bindings still need implementation and production verification.
+[Worker routing](server/src/index.js) accepts only the known match and valid read requests. The `MATCHES` binding resolves `demo` to one [coordinator](server/src/match-coordinator.js). The `v1` migration creates a SQLite-backed class. Keep the migration when adding future tags.
+
+1. A first valid match request sets an alarm if none exists. Deployment by itself does not instantiate the object. The deployment check in the README starts it. A later request can restore a missing alarm.
+2. An alarm checks the next due time. An early repeat reschedules without scoring. A due invocation generates one ball, calculates the next match and schedules the next event 2,800 ms from the current invocation. Late alarms never generate a burst of fictional catch-up balls.
+3. One storage transaction inserts the event and schedules the next alarm. Update the in-memory match only after success. The event score belongs to the innings that faced the ball, even if the snapshot has already opened the chase.
+4. On restart, read the newest row and replay only its cycle from `cycle_start`, starting with the preceding sequence. The simulator keeps its five-over format and fixed batting orders. Version those rules before changing them for an existing cycle.
+5. History freezes the current sequence and streams rows after the cursor through that sequence in batches of 128. The primary key supplies the range order. A new ball during the response belongs to the next request. Full-history downloads can still exhaust CPU, bandwidth or read quota.
+
+| SQLite column | Meaning |
+|---|---|
+| `seq INTEGER PRIMARY KEY` | One event per sequence across all innings and cycles of this match |
+| `cycle_start INTEGER` | Sequence of this cycle’s first ball, used for restart |
+| `due_at INTEGER` | Next scheduled time in milliseconds since the Unix epoch |
+| `event TEXT` | JSON with the pre-delivery context, runs, extras, wicket, timestamp and resulting innings score |
+
+**Free-tier estimate.** At 2.8 seconds per ball, budget about 30,858 events and 30,858 alarm writes per day. The estimate excludes startup, retries, indexes and all other features. Against 100,000 row writes that leaves about 38,284. A separate commentary write per delivery would reduce that to about 7,426. Track reads, storage growth and AI usage independently. There is no automatic history deletion.
+
+**Local evidence on 23 December.** In one Vite run, a 32-second pause in requests advanced sequence 6 to 17. All 11 events replayed to the same match and batting cards. The largest gap among those events was 2,913 ms. In a separate preview run, stopping and restarting the process retained the event log and produced a 6,876 ms gap between events 3 and 4.
+
+**Limits.** The clock depends on alarm timing. A restart can create a delivery gap longer than three seconds. The local tests simulate rollback and retries. Verify actual timing, exhausted retries, retention and recovery in production. HTTP replay alone does not meet the WebSocket requirement.
+
+## Target match architecture
+
+The coordinator, generator, SQLite and HTTP replay run locally. Broadcasting, buffering, AI and predictions in this design remain planned.
 
 ```mermaid
 flowchart TD
@@ -153,7 +176,7 @@ flowchart TD
     Review -->|Attach by sequence| Match
 ```
 
-The Worker will route requests for `demo` to one Durable Object, the match coordinator. A single writer can order deliveries, accept predictions and serve replay against the same committed event history. A failed score validation or write must leave the previously committed score visible. A slow AI response must never hold up a delivery.
+The Worker routes requests for `demo` to one Durable Object, the match coordinator. A single writer can order deliveries, accept predictions and serve replay against the same committed event history. A failed score validation or write must leave the previously committed score visible. A slow AI response must never hold up a delivery.
 
 ### Proposed data model
 
@@ -168,7 +191,7 @@ The Worker will route requests for `demo` to one Durable Object, the match coord
 
 ### Consistency and recovery
 
-1. **Generate once.** A scheduled alarm checks the stored due time. A retry for an already processed tick must not create a second delivery. Test recovery if scheduling the next alarm fails after a write.
+1. **Generate once.** A scheduled alarm checks the stored due time. A retry for an already processed tick must not create a second delivery. The local test forces scheduling to fail and checks that the insert rolls back.
 2. **Persist before sending.** Validate the event and commit it with its resulting score. Only then publish the delivery. A viewer who missed the broadcast can recover it from the committed history.
 3. **Resume from a matching snapshot.** A fresh viewer receives the score and its sequence together. A returning viewer who still has the state at event 41 requests `/ws?matchId=demo&since=41`.
 4. **Handle overlap.** Register the socket for buffering before reading the latest committed sequence. Replay through that point, discard overlap and drain newer events in order before switching to live delivery.
