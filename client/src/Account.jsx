@@ -15,9 +15,8 @@ async function request(path, token, body) {
   return data;
 }
 
-export default function Account() {
+export default function Account({ session, setSession }) {
   const dialog = useRef(null);
-  const [session, setSession] = useState(null);
   const [signup, setSignup] = useState(false);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");

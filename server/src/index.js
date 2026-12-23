@@ -6,10 +6,14 @@ export default {
     const { pathname, searchParams } = new URL(request.url);
     const simulate = pathname === "/api/matches/demo/simulate";
     const auth = ["/api/auth/signup", "/api/auth/login", "/api/auth/me", "/api/auth/logout"].includes(pathname);
-    if (auth || simulate) {
-      const method = pathname === "/api/auth/me" ? "GET" : "POST";
+    const predict = pathname === "/api/matches/demo/predictions";
+    const board = pathname === "/api/matches/demo/leaderboard";
+    if (board && request.method === "GET" && !request.headers.has("Authorization"))
+      return env.MATCHES.getByName("demo").fetch(new Request(request.url));
+    if (auth || simulate || predict || board) {
+      const method = board || pathname === "/api/auth/me" ? "GET" : "POST";
       if (request.method !== method) return new Response(null, { status: 405, headers: { Allow: method } });
-      if (simulate && !request.headers.has("Authorization")) {
+      if (!auth && !request.headers.has("Authorization")) {
         return Response.json({ error: "Login required." }, { status: 401 });
       }
       const accounts = env.ACCOUNTS.getByName("accounts");
@@ -19,6 +23,17 @@ export default {
       }));
       if (!identity.ok) return identity;
       const { user } = await identity.json();
+      if (predict || board) {
+        if (predict && user.role !== "fan") return Response.json({ error: "Fans only." }, { status: 403 });
+        let pick;
+        if (predict) {
+          try { pick = await request.json(); }
+          catch { return Response.json({ error: "Invalid JSON." }, { status: 400 }); }
+        }
+        return env.MATCHES.getByName("demo").fetch(new Request(request.url, {
+          method: "POST", body: JSON.stringify({ user, pick }),
+        }));
+      }
       if (user.role !== "admin") return Response.json({ error: "Admin only." }, { status: 403 });
       // Strip credentials and any client-supplied scoring data before forwarding.
       return env.MATCHES.getByName("demo").fetch(new Request(request.url, { method: "POST" }));

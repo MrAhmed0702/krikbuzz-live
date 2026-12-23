@@ -1,3 +1,4 @@
+import Picks from "./Picks.jsx";
 import { useEffect, useState } from "react";
 import { watchDemo } from "./feed.js";
 import { getScoreboard } from "../../server/src/cricket/scoring.js";
@@ -92,12 +93,13 @@ function Timeline({ recent, match }) {
 }
 
 export default function App() {
+  const [session, setSession] = useState(null);
   const [status, setStatus] = useState("Connecting");
   const [view, setView] = useState(null);
   useEffect(() => watchDemo(setView, setStatus), []);
   const match = view?.match;
   return <>
-    <header><nav className="row"><h1>Krikbuzz <em>Live</em></h1><Account /></nav></header>
+    <header><nav className="row"><h1>Krikbuzz <em>Live</em></h1><Account session={session} setSession={setSession} /></nav></header>
     <main>
       <div className="row meta">
         <span className="label">Demo match {match?.cycle} {match && "· #" + match.score.lastSeq}</span>
@@ -106,6 +108,7 @@ export default function App() {
       {match ? <div className="layout">
         <div className="stack">
           <Score {...view} />
+          <Picks key={match.cycle + (session?.user.id ?? "guest")} {...view} session={session} status={status} />
           <Batting card={match.batting} score={match.score} />
           {match.firstInningsBatting && <Batting card={match.firstInningsBatting} score={match.firstInningsScore} />}
         </div>

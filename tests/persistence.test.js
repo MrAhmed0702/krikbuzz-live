@@ -193,3 +193,51 @@ test("a fresh timeline starts at the new cycle", async () => {
   for (let i = 0; i < 61; i++) await tick();
   expect((await snapshot()).recent.map(b => b.seq)).toEqual([61]);
 });
+
+function pick(bucket, id = "fan", over = 1) {
+  return coordinator.fetch(new Request("https://local.test/api/matches/demo/predictions", {
+    method: "POST", body: JSON.stringify({ user: { id, name: id, role: "fan" }, pick: { innings: 1, over, bucket } }),
+  }));
+}
+async function standings() {
+  return (await coordinator.fetch(new Request("https://local.test/api/matches/demo/leaderboard"))).json();
+}
+
+test("first wide locks the over, extras count, and standings survive a restart", async () => {
+  await snapshot();
+  expect((await pick("6-10")).status).toBe(201);
+  expect((await pick("11+")).status).toBe(409);
+  expect((await pick("0-5","second")).status).toBe(201);
+  await tick(0.93);
+  expect((await pick("6-10","late")).status).toBe(409);
+  for (let i=0;i<6;i++) await tick(0.4);
+  const board = await standings();
+  expect(board.leaderboard.map(x=>x.points)).toEqual([10,3]);
+  expect(board.leaderboard.map(x=>x.correct)).toEqual([1,0]);
+  expect((await history(6))[0].leaderboard).toEqual(board.leaderboard);
+  coordinator = new MatchCoordinator({ storage, getWebSockets: () => [] });
+  await coordinator.alarm();
+  expect(await standings()).toEqual(board);
+});
+
+test("settlement rolls back together with a failed alarm write", async () => {
+  await snapshot();
+  await pick("0-5");
+  for (let i=0;i<5;i++) await tick();
+  vi.spyOn(storage,"setAlarm").mockRejectedValueOnce(new Error("failed"));
+  await expect(tick()).rejects.toThrow("failed");
+  expect((await standings()).leaderboard).toEqual([]);
+  await coordinator.alarm();
+  expect((await standings()).leaderboard[0].points).toBe(10);
+});
+
+test("reject invalid and distant picks and void a short chase", async () => {
+  await snapshot();
+  expect((await pick("bad")).status).toBe(400);
+  expect((await pick("11+","fan",4)).status).toBe(409);
+  for (let i=0;i<30;i++) await tick();
+  expect(coordinator.picks.submit({id:"a",name:"A"},{innings:2,over:1,bucket:"0-5"},coordinator.match,coordinator.last)[0]).toBe(201);
+  await tick(0.4);
+  expect(db.prepare("SELECT state FROM picks").get().state).toBe("void");
+  expect((await standings()).next).toBeNull();
+});

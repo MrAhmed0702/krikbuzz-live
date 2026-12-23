@@ -31,13 +31,13 @@ The timeline shows up to 80 deliveries from the current match. Choose **Boundari
 
 `npm test` runs Vitest. `npm run build` builds the React client and Worker. `npm run check` runs the tests first and starts the build only if they pass.
 
-The local Lessons 11–13 revision passed **255 tests** and both builds using Node.js 24.
+The local Lesson 14 revision passed **258 tests** and both builds using Node.js 24.
 
 | Test suite | Passed | What it checks |
 |---|---:|---|
 | [Accounts](tests/accounts.test.js) | 6 | Registration, login, token verification, role enforcement, session expiry, logout and throttling |
 | [Feed](tests/feed.test.js) | 3 | Out-of-order arrivals, duplicates and failed application |
-| [Persistence](tests/persistence.test.js) | 17 | Real SQLite with simulated alarms, HTTP reads, cursor validation, rollback, cycle changes and restart |
+| [Persistence](tests/persistence.test.js) | 20 | Real SQLite with simulated alarms, HTTP reads, cursor validation, rollback, cycle changes and restart |
 | [Batting](tests/batting.test.js) | 27 | Player identity, scoring, strike changes, dismissals, tied leaders and replay |
 | [Delivery generation](tests/generator.test.js) | 24 | Weighted outcomes, boundary values, event metadata and replay from a snapshot |
 | [Match lifecycle](tests/match.test.js) | 23 | Innings changes, chases, results, cycle restarts and replay |
@@ -127,10 +127,19 @@ Expected output is `{ score: '9/0', overs: '1.0', runRate: '9.00' }`. The assert
 | M1 | Sign-up, login and roles | Local JWT, revocable sessions, fan and admin | Verified 401 without a session, 403 for fan, 200 for admin in tests |
 | M2 | Scoring and storage | Local SQLite, scheduled simulation and HTTP replay | Verify public cadence, restart recovery and the viewer scoreboard |
 | M3 | WebSocket delivery | Local 50-client and reconnect checks passed | 50 clients receive every live ball within one second, ordered reconnect |
-| M4 | Predictions and leaderboard | Planned | One pick per fan and over, lock on start, settle once |
+| M4 | Predictions and leaderboard | Verified locally | One pick per fan and over, lock on start, settle once |
 | M5 | Chat | Planned | Live messages, 5 per 10 seconds, abusive text blocked with 422 |
 | M6 | AI commentary and Ask | Offline benchmark available | Verify one factual line per ball, supported answers, refusals and usage under load |
 | M7 | Mobile and accessibility | Planned | Keyboard, screen reader, loading, empty, offline and error cases |
+
+## Predictions
+
+Sign in as a fan. Pick a runs bucket for the displayed innings and over before the first delivery, including a wide or no-ball. Picks are final. Each completed over awards 10 points for the exact bucket, 3 for either adjacent bucket and 0 for a two-bucket miss. Runs include extras. An unfinished or unplayed over is void. The partial-over assumptions await confirmation against the brief.
+
+The top 10 reset each demo cycle. Tie order uses display name then user ID. Use a second tab to watch live updates. Reload to verify that My picks survives. The admin can accelerate testing in a separate browser profile.
+
+- POST /api/matches/demo/predictions with a fan Bearer token and JSON `{"innings":1,"over":2,"bucket":"6-10"}`. Use the current next target. The UI includes cycle to reject stale picks. Expect 201 on success, 400 for invalid input, 401 for missing credentials, 403 for an admin or 409 for a duplicate or closed target.
+- GET /api/matches/demo/leaderboard returns cycle, next, leaderboard and mine. Only an authenticated viewer receives their own picks.
 
 ## Test logins
 
@@ -200,6 +209,8 @@ Review the account and dry-run output. Before public account testing, set separa
 
 | 23 Dec · ChatGPT / Codex | Connect the demo scoreboard and exercise 50 viewers | Commit before broadcast, replay from the last applied sequence and buffer gaps | Developer review pending. Browser rendering unverified. | 246 tests and both builds passed. Local maximum 23 ms across 150 live receipts. Recovery matched SQLite. |
 | 23 Dec · ChatGPT / Codex | Build scoreboard, timeline, accounts and admin simulation | Reuse the match engine, isolate account storage and verify roles on the server | Developer review pending. The manual action produces one server-generated event. | 255 tests, both builds and Wrangler dry run passed. Chromium exercised reconnect, filters, signup, session restore, logout and admin simulation. Local 50-viewer maximum 24 ms over 150 live receipts. |
+| 23 Dec · ChatGPT / Codex | Add fan predictions and live standings | Store unique picks and settle with delivery writes | Scoring and partial-over policy await developer confirmation. | 258 tests passed. Chromium verified fan submission, live leaderboard and reload. Public deployment pending. |
+| 24 Dec · ChatGPT / Codex | Correct prediction scoring | Recalculate settled picks from saved runs and count exact hits separately | User clarified the 10/3 rule. Adjacent includes either direction. | Tests cover all bucket combinations, boundaries and restart. |
 
 ## Reproduce the 50-viewer check
 
@@ -209,6 +220,6 @@ All 50 viewers first receive three measured live events each. One disconnects fo
 
 ## Known limitations
 
-- Public match deployment, production account verification, predictions, chat and integrated AI remain pending.
+- Public match deployment, production account verification, chat and integrated AI remain pending.
 - Public latency, sustained traffic, password hashing CPU cost and free-tier capacity need deployment tests. The snapshot covers a maximum of 80 recent deliveries. Older balls are available via HTTP history.
-- Confirm over numbering, partial-over settlement and the three-point prediction rule against the competition brief before submission.
+- Confirm over numbering and partial-over settlement against the competition brief before submission.

@@ -32,6 +32,12 @@ The Worker checks a one-hour HS256 JWT with jose via Accounts, including issuer,
 
 Only an authenticated admin can request a manual ball. The Worker discards the submitted body. The coordinator runs the same generation, transaction and broadcast path as an alarm. Each manual delivery sets a new due time. An earlier scheduled alarm arriving early is rescheduled. Repeated manual actions are distinct requests, so verify the timeline after a timeout before retrying.
 
+## Predictions and standings
+
+The Worker authenticates the fan and forwards only server-derived identity alongside the pick. The coordinator checks the last persisted delivery and inserts synchronously. A unique SQLite key covers cycle, innings, one-based over and fan. The next unstarted over is eligible, including the opening over of a chase during the final over of the first innings. A first wide or no-ball advances the lock immediately.
+
+At six legal balls, total all runs in that over and update pending rows once. Void outstanding rows in an ended innings. The update, delivery insert and next alarm share a transaction. Sum settled points per fan for the current cycle. The closing ball contains the top ten in its leaderboard field, keeping WebSocket replay identical to persisted history. The client refreshes private results over authenticated HTTP. Larger audiences may require caching and reducing concurrent private reads at over boundaries. Previous cycles remain in SQLite.
+
 ## Deployed request path
 
 The repository has one root package manifest and lockfile. [Vite](vite.config.js) serves the client and Worker on the same origin locally. In production, the Worker serves the React build through Cloudflare Workers Static Assets. Deployment uses Wrangler 4.176.2 and is manual.
@@ -177,7 +183,7 @@ The [local demo](scripts/simulate-match.mjs) passes each ball to `applyMatchDeli
 
 ## Target match architecture
 
-The coordinator, generator, SQLite and HTTP replay run locally. Local broadcasting and replay are implemented. AI and predictions remain planned.
+The coordinator, generator, SQLite and HTTP replay run locally. Local broadcasting and replay are implemented. Predictions run locally. AI remains planned.
 
 ```mermaid
 flowchart TD
@@ -216,7 +222,7 @@ The Worker routes requests for `demo` to one Durable Object, the match coordinat
 2. **Persist before sending.** Validate the event and commit it with its resulting score. Only then publish the delivery. A viewer who missed the broadcast can recover it from the committed history.
 3. **Resume from a matching snapshot.** A fresh viewer receives the score and its sequence together. A returning viewer who still has the state at event 41 requests `/ws?matchId=demo&since=41`.
 4. **Handle overlap.** Register the socket and synchronously send SQLite rows through the captured sequence. No await separates registration, replay and the ready frame. The client buffers later events until earlier ones are applied.
-5. **Serialize predictions.** Validate the target and insert a unique pick before the first delivery of the over. Settle each accepted pick once. Confirm over numbering, partial overs and the three-point rule before finalizing settlement.
+5. **Serialize predictions.** Validate the target and insert a unique pick before the first delivery of the over. Settle each accepted pick once. Exact picks earn 10, adjacent picks 3 and other picks 0. Only exact hits count as correct. On startup version 2 recomputes settled scores from recorded runs once. Historical delivery JSON is unchanged. The client ignores embedded standings without scoringVersion 2 and uses the corrected leaderboard endpoint instead.
 
 The [client](client/src/feed.js) handles duplicates and gaps before passing a delivery to the strict scorer.
 
@@ -234,7 +240,7 @@ The [client](client/src/feed.js) handles duplicates and gaps before passing a de
 
 The server verifies bearer credentials and roles for simulation. The demo admin may control synthetic matches only. Keep service credentials separate from demo logins. Enforce chat limits per fan and authorize requests before spending AI quota.
 
-The React match screen shows live scores, batting cards and recent deliveries. Predictions, standings, chat and Ask are planned. Show loading, empty, stale, reconnecting and error states. Preserve keyboard focus and avoid announcing every feed update to screen readers.
+The React match screen shows live scores, batting cards and recent deliveries. Predictions and standings run locally. Chat and Ask are planned. Show loading, empty, stale, reconnecting and error states. Preserve keyboard focus and avoid announcing every feed update to screen readers.
 
 ### AI feasibility and planned integration
 

@@ -1,3 +1,4 @@
+import { Predictions } from "./predictions.js";
 import { generateDelivery } from "./cricket/generator.js";
 import {
   applyMatchDelivery,
@@ -16,6 +17,7 @@ export class MatchCoordinator {
     this.ctx = ctx;
     this.storage = ctx.storage;
     this.sql = ctx.storage.sql;
+    this.picks = new Predictions(this.sql);
     this.sql.exec(`CREATE TABLE IF NOT EXISTS deliveries (
       seq INTEGER PRIMARY KEY,
       cycle_start INTEGER NOT NULL,
@@ -37,6 +39,7 @@ export class MatchCoordinator {
       );
       for (const row of rows) {
         const ball = JSON.parse(row.event);
+        this.last = ball;
         if (row.seq === this.cycleStart) {
           this.match.cycle = ball.cycle;
           this.match.score = createScore(row.seq - 1);
@@ -48,6 +51,15 @@ export class MatchCoordinator {
   }
 
   async fetch(request) {
+    const path = new URL(request.url).pathname;
+    if (path.endsWith("/leaderboard") || path.endsWith("/predictions")) {
+      const { user, pick } = request.method === "POST" ? await request.json() : {};
+      if (path.endsWith("/leaderboard"))
+        return Response.json(this.picks.read(this.match, this.last, user?.id), { headers });
+      if (user?.role !== "fan") return new Response(null, { status: 403 });
+      const [status, result] = this.picks.submit(user, pick, this.match, this.last);
+      return Response.json(result, { status, headers });
+    }
     if (request.method === "POST" && new URL(request.url).pathname === "/api/matches/demo/simulate") {
       const ball = await this.advance(true);
       return Response.json({ ball }, { headers });
@@ -139,8 +151,11 @@ export class MatchCoordinator {
       : next.score;
     const event = { type: "ball", ...ball, timestamp: now, score };
 
-    const payload = JSON.stringify(event);
+    let payload;
     await this.storage.transaction(async () => {
+      event.leaderboard = this.picks.settle(event, next, cycleStart);
+      if (event.leaderboard) event.scoringVersion = 2;
+      payload = JSON.stringify(event);
       this.sql.exec(
         "INSERT INTO deliveries (seq, cycle_start, due_at, event) VALUES (?, ?, ?, ?)",
         ball.seq, cycleStart, dueAt, payload,
@@ -149,6 +164,7 @@ export class MatchCoordinator {
     });
 
     // A failed transaction must leave the in-memory score unchanged too.
+    this.last = event;
     this.match = next;
     this.cycleStart = cycleStart;
     this.dueAt = dueAt;
