@@ -1,3 +1,4 @@
+import { createBatting, updateBatting } from "./batting.js";
 import {
   applyDelivery,
   BALLS_PER_OVER,
@@ -20,6 +21,8 @@ export function createMatch(oversPerInnings = 5) {
     phase: "FIRST_INNINGS",
     oversPerInnings,
     firstInningsScore: null,
+    firstInningsBatting: null,
+    batting: createBatting("A"),
     score: createScore(),
   };
 }
@@ -40,20 +43,46 @@ export function getMatchResult(match) {
   return "TIE";
 }
 
-export function applyMatchDelivery(match, ball) {
+// Generation and replay both read the pair BEFORE this ball changes ends.
+export function getDeliveryContext(match) {
   if (match.phase !== "FIRST_INNINGS" && match.phase !== "SECOND_INNINGS") {
     throw new RangeError("A delivery requires an active innings");
   }
 
+  const { batters, strikerIndex, nonStrikerIndex, teamId } = match.batting;
+  return {
+    cycle: match.cycle,
+    innings: match.phase === "FIRST_INNINGS" ? 1 : 2,
+    over: Math.floor(match.score.legalBalls / BALLS_PER_OVER) + 1,
+    teamId,
+    strikerId: batters[strikerIndex].id,
+    nonStrikerId: batters[nonStrikerIndex].id,
+  };
+}
+
+export function applyMatchDelivery(match, ball) {
+  const context = getDeliveryContext(match);
   const score = applyDelivery(match.score, ball);
+
+  // Legacy scoring fixtures omit player IDs. A tagged ball needs the full trio.
+  const tagged = "teamId" in ball || "strikerId" in ball || "nonStrikerId" in ball;
+  for (const key of Object.keys(context)) {
+    if ((tagged || key in ball) && ball[key] !== context[key]) {
+      throw new RangeError("Delivery does not match " + key);
+    }
+  }
+
   const limit = match.oversPerInnings * BALLS_PER_OVER;
   const target = getTarget(match);
   const won = target !== null && score.totalRuns >= target;
   const allOut = score.wickets >= MAX_WICKETS;
   const oversComplete = score.legalBalls >= limit;
 
-  if (!won && !allOut && !oversComplete) {
-    return { ...match, score };
+  const inningsEnded = won || allOut || oversComplete;
+  const batting = updateBatting(match.batting, ball, score.legalBalls, inningsEnded);
+
+  if (!inningsEnded) {
+    return { ...match, score, batting };
   }
 
   if (match.phase === "FIRST_INNINGS") {
@@ -61,11 +90,13 @@ export function applyMatchDelivery(match, ball) {
       ...match,
       phase: "SECOND_INNINGS",
       firstInningsScore: score,
+      firstInningsBatting: batting,
+      batting: createBatting("B"),
       score: createScore(score.lastSeq),
     };
   }
 
-  return { ...match, phase: "COMPLETE", score };
+  return { ...match, phase: "COMPLETE", score, batting };
 }
 
 export function startNextCycle(match) {

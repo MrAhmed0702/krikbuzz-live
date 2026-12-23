@@ -7,7 +7,7 @@ Krikbuzz Live is a mobile cricket match centre for fans who lose connection mid-
 **Project status · 23 December 2026**
 
 - **Deployed on 22 December.** The React page checks the Cloudflare Worker and displays **API connected** when the health request succeeds.
-- **Tested locally.** The [generator](server/src/cricket/generator.js) produces deliveries for the [match controller](server/src/cricket/match.js) and [scoring engine](server/src/cricket/scoring.js). The local demo plays both innings and verifies replay in memory. The deployed build covers the connection check only.
+- **Tested locally.** The [generator](server/src/cricket/generator.js) produces deliveries for the [match controller](server/src/cricket/match.js) and [scoring engine](server/src/cricket/scoring.js). The local demo tracks both batting cards, plays both innings and verifies replay in memory. The deployed build covers the connection check only.
 - **Next integration step.** Store deliveries and their resulting scores together, then verify that a reconnecting viewer reaches the same score as a continuously connected viewer.
 
 ## Setup
@@ -28,10 +28,11 @@ The local app and automated tests need no Cloudflare account, database, API key 
 
 `npm test` runs Vitest. `npm run build` builds the React client and Worker. `npm run check` runs the tests first and starts the build only if they pass.
 
-The local delivery-generator revision passed **202 tests** and both builds.
+The local batting revision passed **229 tests** and both builds.
 
 | Test suite | Passed | What it checks |
 |---|---:|---|
+| [Batting](tests/batting.test.js) | 27 | Player identity, scoring, strike changes, dismissals, tied leaders and replay |
 | [Delivery generation](tests/generator.test.js) | 24 | Weighted outcomes, boundary values, event metadata and replay from a snapshot |
 | [Match lifecycle](tests/match.test.js) | 23 | Innings changes, chases, results, cycle restarts and replay |
 | [Scoring](tests/scoring.test.js) | 140 | Runs, extras, wickets, event order, input validation, immutability, formatting and replay |
@@ -53,6 +54,12 @@ npm test -- tests/generator.test.js
 ```
 
 The first command uses fixed draws for one over per team. Team A scores 9/0. Team B wins with a wide at 10/0 after five legal balls. The last line reads `TEAM_B_WON · 13 events · Replay verified`. The second command plays a random match with five overs per team. The [weights](ARCHITECTURE.md#weighted-delivery-generation) are synthetic. The third command runs the deterministic generator tests.
+
+### Read the batting cards
+
+The asterisk marks the player facing that delivery. Each innings ends with a table of runs, balls faced, fours, sixes and dismissals. In the fixed example, Asha Vora scores 3 and Mira Desai scores 5. One extra makes Ahmedabad Falcons' 9/0. Sara Kale scores 5 and Neha Rao scores 4. A wide wins the chase for Mumbai Strikers at 10/0.
+
+Run `npm test -- tests/batting.test.js` for the [strike rotation rules](ARCHITECTURE.md#batter-identity-and-strike-rotation), including a wicket on ball six. The rosters are fictional. The deployed page still shows the connection check.
 
 ## Match lifecycle
 
@@ -163,6 +170,7 @@ Review the account and dry-run output. To publish the build, run `npx wrangler d
 | 23 Dec · ChatGPT / Codex | Update the README and architecture after the scoring commit | Separate the deployed health check, local scoring and proposed match design. | Checked the documented examples against the committed engine and fixtures. Developer review of these edits is pending. | Local checks passed at `d0bf8a9`. No deployment or live AI call was part of this review. |
 | 23 Dec · ChatGPT / Codex | Model the match lifecycle and generate tests | Keep one phase, derive the target and result, and preserve delivery order across innings and cycles. | Reviewed local scenarios against the scoring module. Developer review pending. | 23 match tests and the full local check passed. At that revision, automatic generation and scheduling were pending. |
 | 23 Dec · ChatGPT / Codex | Generate synthetic deliveries and verify replay | Sample a single weighted outcome per event and capture innings and over before scoring. | Used the offline fixture mix. Developer review pending. | 24 generator tests, deterministic and random demos, and the full local check passed. Live scheduling remains pending. |
+| 23 Dec · ChatGPT / Codex | Track batter identity and strike changes | Record the pre-delivery pair, then update batting figures and rotate ends. | Fixed two fictional XIs and documented the simplified dismissal rules. Developer review pending. | 27 batting tests and the full local check passed. The CLI verifies both cards on replay. No live persistence yet. |
 
 ## Known limitations
 

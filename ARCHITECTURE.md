@@ -101,6 +101,19 @@ flowchart TD
 
 **Replay boundary.** Capture cycle and innings from the state before applying a ball. The returned state can already belong to the next innings. A restart consumes no delivery sequence. The future coordinator must record the new cycle on its first delivery so a returning client can reproduce the restart before applying that ball. The tests exercise this step explicitly in memory.
 
+## Batter identity and strike rotation
+
+The [batting module](server/src/cricket/batting.js) has a fixed order of eleven fictional players for each team. Team A is Ahmedabad Falcons and Team B is Mumbai Strikers. IDs such as `A1` and `B1` identify roster slots. Names are display labels. Keep the order stable across replays and version it before supporting roster changes.
+
+1. Before scoring, `getDeliveryContext(match)` reads the current cycle, innings, over, team and both batter IDs. The generator puts those values on the event. The receiving controller checks them against its own state. Legacy inputs without any player IDs can still derive the pair from the batting order. A player-tagged event requires the complete context.
+2. After validating the ball, credit only `batterRuns` to the original striker. Track the penalty in `batting.extras`. In this simulation fours and sixes always count as boundaries. A no-ball counts as a ball faced but a wide does not. Neither advances the over. The sum of batter runs plus extras must match the team score.
+3. If the innings ended, close the card with both active indices set to null. Otherwise replace a dismissed striker with the next unused player. The simulator supports only scoreless striker dismissals on normal balls, with no run-outs, byes or crossed batters on a wicket.
+4. Swap the pair for odd runs off the bat, then independently swap them when a normal ball completes the over. A single on ball six leaves the same player facing the next over. A wicket on ball six leaves the surviving partner facing, provided the innings continues.
+
+`match.batting` contains the current card. The controller saves the finished first card in `firstInningsBatting` and opens a fresh card for B. A new cycle clears both teams' figures. `getTopScorers(card)` includes all tied leaders, even if dismissed, and returns an empty array until someone scores off the bat.
+
+Snapshots for mid-innings recovery must include the batting state. Rebuild older score-only snapshots from complete event history before resuming. The [tests](tests/batting.test.js) verify both cards after replay across the innings break.
+
 ## Weighted delivery generation
 
 [generateDelivery](server/src/cricket/generator.js) receives a trusted, active match and an optional random function. The default is `Math.random`. A single draw in [0, 1) selects the first outcome whose cumulative share exceeds the draw. Drawing the whole outcome together prevents a wide from receiving batter runs or a wicket.
@@ -112,7 +125,7 @@ flowchart TD
 | Wide | 4 |
 | No-ball with 0, 4 or 6 batter runs | 2, 1, 1 |
 
-The weights mirror the synthetic [commentary cases](ai-check/cases.mjs) without importing the benchmark at runtime. They describe a demo distribution. Real matches can vary with players, conditions and match phase. This version samples independently, with no player model. Only a subset of the no-ball outcomes accepted by the scorer is generated.
+The weights mirror the synthetic [commentary cases](ai-check/cases.mjs) without importing the benchmark at runtime. They describe a demo distribution. Real matches can vary with players, conditions and match phase. Outcome probabilities remain independent of player identity. Only a subset of the no-ball outcomes accepted by the scorer is generated.
 
 Each generated event records the current cycle, innings, one-based over and next sequence. The over is `Math.floor(legalBalls / BALLS_PER_OVER) + 1` before scoring. At 0.5 overs both a wide and the following legal ball belong to over 1. A completed match requires an explicit restart before another draw.
 
@@ -148,7 +161,7 @@ The Worker will route requests for `demo` to one Durable Object, the match coord
 |---|---|---|
 | User | User ID and unique normalized email | Name, password hash and server-assigned role. Signup always creates a fan. |
 | Match | Public ID `demo` identifies the coordinator | The latest committed delivery holds the current score, innings, cycle and next due time. Start from a defined empty state. |
-| Delivery | Integer sequence primary key inside the match | Cycle, innings, over, striker, delivery type, batter runs, extras, team runs, wicket, legality, timestamp and resulting score. Increasing sequence across loops. |
+| Delivery | Integer sequence primary key inside the match | Cycle, innings, over, team ID, striker ID, non-striker ID, delivery type, batter runs, extras, team runs, wicket, legality, timestamp and resulting score. Increasing sequence across loops. |
 | Prediction | Unique by user, cycle, innings and over within the match | Bucket, accepted time, unscored or final points. Sum final points to derive standings within the chosen period. |
 | Chat message | Message ID in the match, linked to user ID | Approved text and timestamp. Withhold unmoderated messages. |
 | Commentary | Match and delivery sequence | Validate one line per ball. If batching storage, key each group by first sequence and keep every individual sequence in the group. |
@@ -200,6 +213,7 @@ At 100,000 viewers, a 1 KB message represents about 100 MB per delivery before p
 
 ## References
 
+- [NSW Cricket Umpires’ and Scorers’ Association scoring manual, linear scoring](https://nswcusa.cricketnsw.com.au/app/uploads/2020/05/Scorers-Manual-030821-w-sheets.pdf#page=47)
 - [Durable Objects pricing](https://developers.cloudflare.com/durable-objects/platform/pricing/)
 - [Alarm behavior](https://developers.cloudflare.com/durable-objects/api/alarms/)
 - [Workers AI allocation and token pricing](https://developers.cloudflare.com/workers-ai/platform/pricing/)

@@ -32,6 +32,7 @@ test.each(ranges)(
       const ball = generateDelivery(match, () => roll);
       expect(ball).toEqual({
         seq: 1, cycle: 1, innings: 1, over: 1,
+        teamId: "A", strikerId: "A1", nonStrikerId: "A2",
         deliveryType, batterRuns, extras, isWicket,
       });
       expect(() => applyMatchDelivery(match, ball)).not.toThrow();

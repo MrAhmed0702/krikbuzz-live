@@ -1,4 +1,5 @@
 import { expect, test } from "vitest";
+import { createBatting } from "../server/src/cricket/batting.js";
 import {
   applyMatchDelivery,
   createMatch,
@@ -58,6 +59,8 @@ test("a new demo starts with five overs, no target and no result", () => {
     phase: "FIRST_INNINGS",
     oversPerInnings: 5,
     firstInningsScore: null,
+    firstInningsBatting: null,
+    batting: createBatting("A"),
     score: { totalRuns: 0, wickets: 0, legalBalls: 0, lastSeq: 0 },
   });
   expect(getTarget(match)).toBeNull();
@@ -172,6 +175,8 @@ test("a new cycle preserves the last sequence and over limit, then accepts event
     phase: "FIRST_INNINGS",
     oversPerInnings: 1,
     firstInningsScore: null,
+    firstInningsBatting: null,
+    batting: createBatting("A"),
     score: { totalRuns: 0, wickets: 0, legalBalls: 0, lastSeq: 13 },
   });
   expect(getTarget(next)).toBeNull();

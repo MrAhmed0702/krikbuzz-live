@@ -1,4 +1,4 @@
-import { BALLS_PER_OVER } from "./scoring.js";
+import { getDeliveryContext } from "./match.js";
 
 const outcomes = [
   { weight: 36, deliveryType: "normal", batterRuns: 0 },
@@ -30,10 +30,8 @@ function pickOutcome(roll) {
 }
 
 export function generateDelivery(match, random = Math.random) {
-  if (match.phase !== "FIRST_INNINGS" && match.phase !== "SECOND_INNINGS") {
-    throw new RangeError("A delivery requires an active innings");
-  }
-  const { lastSeq, legalBalls } = match.score;
+  const context = getDeliveryContext(match);
+  const { lastSeq } = match.score;
   const seq = lastSeq + 1;
   if (
     !Number.isSafeInteger(lastSeq) ||
@@ -44,12 +42,10 @@ export function generateDelivery(match, random = Math.random) {
   }
 
   const outcome = pickOutcome(random());
-  
+
   return {
     seq,
-    cycle: match.cycle,
-    innings: match.phase === "FIRST_INNINGS" ? 1 : 2,
-    over: Math.floor(legalBalls / BALLS_PER_OVER) + 1,
+    ...context,
     deliveryType: outcome.deliveryType,
     batterRuns: outcome.batterRuns,
     extras: outcome.deliveryType === "normal" ? 0 : 1,
