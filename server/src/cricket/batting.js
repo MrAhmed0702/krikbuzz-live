@@ -99,7 +99,8 @@ export function updateBatting(card, ball, legalBalls, inningsEnded) {
 
 // Keep every tied leader, including dismissed players. No leader before a run.
 export function getTopScorers(card) {
-  const best = Math.max(...card.batters.map((batter) => batter.runs));
+  const run = card.batters.map((batter) => batter.runs);
+  const best = Math.max(...run);
   return best === 0
     ? []
     : card.batters.filter((batter) => batter.runs === best);

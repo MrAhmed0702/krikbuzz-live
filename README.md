@@ -4,7 +4,7 @@ Krikbuzz Live is a mobile cricket match centre for fans who lose connection mid-
 
 [Live application](https://krikbuzz-live.ahmedmochi.workers.dev) · [Health endpoint](https://krikbuzz-live.ahmedmochi.workers.dev/api/health) · [Architecture](ARCHITECTURE.md)
 
-**Project status · 23 December 2026**
+**Project status · 24 December 2026**
 
 - **Deployed on 22 December.** The React page checks the Cloudflare Worker and displays **API connected** when the health request succeeds.
 - **Tested locally.** The [generator](server/src/cricket/generator.js) produces deliveries for the [match controller](server/src/cricket/match.js) and [scoring engine](server/src/cricket/scoring.js). The local demo tracks both batting cards, plays both innings and verifies replay in memory. The deployed build covers the connection check only.
@@ -31,13 +31,15 @@ The timeline shows up to 80 deliveries from the current match. Choose **Boundari
 
 `npm test` runs Vitest. `npm run build` builds the React client and Worker. `npm run check` runs the tests first and starts the build only if they pass.
 
-The local Lesson 14 revision passed **258 tests** and both builds using Node.js 24.
+The local Lesson 15 revision passed **296 tests** and both builds using Node.js 24.
 
 | Test suite | Passed | What it checks |
 |---|---:|---|
+| [Chat](tests/chat.test.js) | 30 | Moderation fixtures, authorization, input limits, concurrent posting, recovery, retention and simulated hosted failures |
+| [Predictions](tests/predictions.test.js) | 6 | Exact and adjacent scoring, boundaries and migration |
 | [Accounts](tests/accounts.test.js) | 6 | Registration, login, token verification, role enforcement, session expiry, logout and throttling |
 | [Feed](tests/feed.test.js) | 3 | Out-of-order arrivals, duplicates and failed application |
-| [Persistence](tests/persistence.test.js) | 20 | Real SQLite with simulated alarms, HTTP reads, cursor validation, rollback, cycle changes and restart |
+| [Persistence](tests/persistence.test.js) | 22 | Real SQLite with simulated alarms, HTTP reads, cursor validation, rollback, cycle changes and restart |
 | [Batting](tests/batting.test.js) | 27 | Player identity, scoring, strike changes, dismissals, tied leaders and replay |
 | [Delivery generation](tests/generator.test.js) | 24 | Weighted outcomes, boundary values, event metadata and replay from a snapshot |
 | [Match lifecycle](tests/match.test.js) | 23 | Innings changes, chases, results, cycle restarts and replay |
@@ -128,9 +130,22 @@ Expected output is `{ score: '9/0', overs: '1.0', runRate: '9.00' }`. The assert
 | M2 | Scoring and storage | Local SQLite, scheduled simulation and HTTP replay | Verify public cadence, restart recovery and the viewer scoreboard |
 | M3 | WebSocket delivery | Local 50-client and reconnect checks passed | 50 clients receive every live ball within one second, ordered reconnect |
 | M4 | Predictions and leaderboard | Verified locally | One pick per fan and over, lock on start, settle once |
-| M5 | Chat | Planned | Live messages, 5 per 10 seconds, abusive text blocked with 422 |
+| M5 | Chat | Verified locally | Live messages, 5 per 10 seconds, abusive text blocked with 422 |
 | M6 | AI commentary and Ask | Offline benchmark available | Verify one factual line per ball, supported answers, refusals and usage under load |
 | M7 | Mobile and accessibility | Planned | Keyboard, screen reader, loading, empty, offline and error cases |
+
+## Fan chat
+
+The room is public to read. Sign in with a fan account to post one line of up to 280 characters. Sign out before switching roles. Only the latest 50 approved messages are retained for the demo room across match cycles. Pausing the simulation does not pause chat.
+
+1. Start Vite. Open a regular and a private browser window. Create a fan account in each. Send a message and check it appears once in both windows.
+2. Try a personal insult. Expect HTTP 422 and no new history entry. A rejected moderation attempt uses a rate-limit slot.
+3. After ten quiet seconds send six quick messages from one fan. The sixth returns 429 with Retry-After. Another fan can still post.
+4. Reload to recover recent messages. To run just the automated chat checks, use `npm test -- tests/chat.test.js`.
+
+Local moderation runs by default with no new credentials or model calls. It combines text rules with a small naive Bayes classifier trained on synthetic phrases. False positives and misses are possible, particularly for unseen languages and disguised abuse. The 24 sample cases are regression checks, not an independent accuracy estimate.
+
+Optional hosted moderation uses the benchmark's Workers AI chat completions endpoint. Set both `CHAT_AI_ACCOUNT` (account ID) and `CHAT_AI_TOKEN` (a Workers AI inference token) as private Worker secrets only if you intend to send chat text to Cloudflare and consume quota. Restart Vite after editing local .dev.vars. Do not send real personal data during tests. A missing half of the configuration, an invalid response, timeout or quota failure withholds the message with 503. This integration was tested with mocked responses only.
 
 ## Predictions
 
@@ -153,7 +168,7 @@ Only publish intentionally public, disposable demo credentials scoped to synthet
 
 ## Target public contract
 
-The [Worker](server/src/index.js) implements health, match listing, ball history, the demo socket, authentication and admin simulation. Only health has been verified publicly. The other routes are planned.
+The [Worker](server/src/index.js) implements health, match listing, ball history, the demo socket, authentication, admin simulation, predictions, standings and fan chat. Only health has been verified publicly. The other routes are planned.
 
 | Transport and path | Input or guarantee |
 |---|---|
@@ -167,7 +182,9 @@ The [Worker](server/src/index.js) implements health, match listing, ball history
 | `/ws?matchId=<id>&since=<seq>` | WebSocket. Each delivery is a JSON message with `"type":"ball"` and increasing integer `seq`. |
 | `POST /api/matches/:id/predictions` | `{innings,over,bucket}` with string bucket `0-5`, `6-10` or `11+` |
 | `GET /api/matches/:id/leaderboard` | Return standings. Also update the UI live. |
-| `POST /api/matches/:id/chat` | `{text}`. Abuse must return HTTP 422. |
+| `GET /api/matches/demo/chat` | Public `{messages}` ordered by message ID. |
+| `POST /api/matches/demo/chat` | Fan Bearer token and JSON `{text}`. Returns 201 with `{message}`, 422 for abuse or 429 for excess attempts. |
+| `/ws/chat?matchId=demo` | Read-only WebSocket. A history frame followed by chat frames. |
 | `POST /api/matches/:id/ask` | `{question}` returns `{answer}` |
 | `POST /api/matches/:id/simulate` | Admin Bearer token only. No body required. Generates and commits one delivery, returns `{ball}` and reschedules the next alarm. |
 
@@ -211,15 +228,16 @@ Review the account and dry-run output. Before public account testing, set separa
 | 23 Dec · ChatGPT / Codex | Build scoreboard, timeline, accounts and admin simulation | Reuse the match engine, isolate account storage and verify roles on the server | Developer review pending. The manual action produces one server-generated event. | 255 tests, both builds and Wrangler dry run passed. Chromium exercised reconnect, filters, signup, session restore, logout and admin simulation. Local 50-viewer maximum 24 ms over 150 live receipts. |
 | 23 Dec · ChatGPT / Codex | Add fan predictions and live standings | Store unique picks and settle with delivery writes | Scoring and partial-over policy await developer confirmation. | 258 tests passed. Chromium verified fan submission, live leaderboard and reload. Public deployment pending. |
 | 24 Dec · ChatGPT / Codex | Correct prediction scoring | Recalculate settled picks from saved runs and count exact hits separately | User clarified the 10/3 rule. Adjacent includes either direction. | Tests cover all bucket combinations, boundaries and restart. |
+| 24 Dec · ChatGPT / Codex | Implement fan chat and moderation | Independent chat object, rolling limit, local classifier and optional hosted check | Developer review pending. Public history is capped at 50. | Two Chromium sessions verified live delivery while paused, rejection, reconnect and reload. The first post-resume score check timed out. Repeat passed after observing the advancing sequence, max 45 ms for 150 live receipts. |
 
 ## Reproduce the 50-viewer check
 
-Keep `npm run dev` running. In another terminal run `node scripts/check-sockets.mjs http://localhost:5173` with the origin printed by Vite. Node 24 includes the WebSocket client. The script exits with an error on a timeout, out-of-order ball, duplicate, payload mismatch or live delay outside [0, 1000) ms. It measures the interval from generation to receipt on one machine. Remote clocks can differ.
+Ensure the simulator is running using **Admin controls → Start / resume** if paused. Wait until the event number advances. Keep `npm run dev` running. In another terminal run `node scripts/check-sockets.mjs http://localhost:5173` with the origin printed by Vite. Node 24 includes the WebSocket client. The script exits with an error on a timeout, out-of-order ball, duplicate, payload mismatch or live delay outside [0, 1000) ms. It measures the interval from generation to receipt on one machine. Remote clocks can differ.
 
 All 50 viewers first receive three measured live events each. One disconnects for two events and resumes from its saved cursor. The script compares every viewer with persisted HTTP history through the next live ball. Replay time is excluded from live latency.
 
 ## Known limitations
 
-- Public match deployment, production account verification, chat and integrated AI remain pending.
+- Public match deployment, production account and chat verification, live hosted moderation, commentary and Ask remain pending.
 - Public latency, sustained traffic, password hashing CPU cost and free-tier capacity need deployment tests. The snapshot covers a maximum of 80 recent deliveries. Older balls are available via HTTP history.
 - Confirm over numbering and partial-over settlement against the competition brief before submission.

@@ -8,8 +8,8 @@
 |---|---|
 | React and Cloudflare Worker | Deployed on 22 December. The page checks `GET /api/health` and supports retries. |
 | Scoring engine | Used by both the local match coordinator and the CLI. |
-| AI feasibility benchmark | A standalone runner evaluates synthetic cases. The application makes no model calls. |
-| Match services | Local Durable Object alarms drive SQLite writes and two HTTP read routes. The local scoreboard also consumes a read-only WebSocket feed. Public verification, predictions and chat are pending. |
+| AI feasibility benchmark | A standalone runner evaluates synthetic cases. Chat uses a local classifier with optional hosted review. |
+| Match services | Local Durable Object alarms drive SQLite writes and two HTTP read routes. The local scoreboard also consumes a read-only WebSocket feed. Predictions and fan chat also run locally. Public verification is pending. |
 
 ## Local match and account flow
 
@@ -183,7 +183,7 @@ The [local demo](scripts/simulate-match.mjs) passes each ball to `applyMatchDeli
 
 ## Target match architecture
 
-The coordinator, generator, SQLite and HTTP replay run locally. Local broadcasting and replay are implemented. Predictions run locally. AI remains planned.
+The coordinator, generator, SQLite and HTTP replay run locally. Local broadcasting and replay are implemented. Predictions and chat run locally. Commentary and Ask remain planned.
 
 ```mermaid
 flowchart TD
@@ -213,7 +213,7 @@ The Worker routes requests for `demo` to one Durable Object, the match coordinat
 | Match | Public ID `demo` identifies the coordinator | The latest committed delivery holds the current score, innings, cycle and next due time. Start from a defined empty state. |
 | Delivery | Integer sequence primary key inside the match | Cycle, innings, over, team ID, striker ID, non-striker ID, delivery type, batter runs, extras, team runs, wicket, legality, timestamp and resulting score. Increasing sequence across loops. |
 | Prediction | Unique by user, cycle, innings and over within the match | Bucket, accepted time, unscored or final points. Sum final points to derive standings within the chosen period. |
-| Chat message | Message ID in the match, linked to user ID | Approved text and timestamp. Withhold unmoderated messages. |
+| Chat message | Increasing room ID | Approved text, display name and timestamp. Withhold unmoderated messages. |
 | Commentary | Match and delivery sequence | Validate one line per ball. If batching storage, key each group by first sequence and keep every individual sequence in the group. |
 
 ### Consistency and recovery
@@ -240,7 +240,32 @@ The [client](client/src/feed.js) handles duplicates and gaps before passing a de
 
 The server verifies bearer credentials and roles for simulation. The demo admin may control synthetic matches only. Keep service credentials separate from demo logins. Enforce chat limits per fan and authorize requests before spending AI quota.
 
-The React match screen shows live scores, batting cards and recent deliveries. Predictions and standings run locally. Chat and Ask are planned. Show loading, empty, stale, reconnecting and error states. Preserve keyboard focus and avoid announcing every feed update to screen readers.
+The React match screen shows live scores, batting cards and recent deliveries. Predictions and standings run locally. Chat is available. Ask is planned. Show loading, empty, stale, reconnecting and error states. Preserve keyboard focus and avoid announcing every feed update to screen readers.
+
+### Fan chat
+
+```mermaid
+sequenceDiagram
+    participant Fan
+    participant Worker
+    participant Room as ChatRoom
+    participant Readers
+    Fan->>Worker: POST chat with Bearer token
+    Worker->>Worker: Verify session through Accounts
+    Worker->>Room: Forward trusted identity and text
+    Room->>Room: Reserve slot and moderate
+    alt Allowed
+        Room->>Room: Insert and trim SQLite history
+        Room-->>Readers: Broadcast chat event
+        Room-->>Worker: 201 with saved message
+    else Rejected
+        Room-->>Worker: 422, 429 or 503
+    end
+```
+
+The v3 migration adds a separate SQLite-backed ChatRoom. It never calls the match coordinator. Scores and chat have independent WebSockets, IDs and recovery. The room survives simulator pauses and new match cycles. Each subscription registers before synchronously queuing the last 50 approved messages. React deduplicates HTTP acknowledgments and WebSocket echoes by ID. Rejoining replaces the list with the latest retained history. Older messages are intentionally unavailable.
+
+The Worker checks fan identity before reading up to 4096 bytes of JSON. The room accepts 1–280 UTF-16 code units after trimming. The sliding window counts validated attempts per fan over ten seconds, including moderation rejections. A synchronous SQLite check and reservation precede any model await. Expired slots are removed on subsequent valid posts. Only approved text is inserted. Concurrent messages are ordered by completion. A public feed uses display names, which are not verified identities. Repeated posts from many separate accounts and exhaustion of any hosted quota need further production controls.
 
 ### AI feasibility and planned integration
 

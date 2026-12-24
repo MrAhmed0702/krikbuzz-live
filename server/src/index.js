@@ -1,9 +1,20 @@
+export { ChatRoom } from "./chat.js";
 export { Accounts } from "./accounts.js";
 export { MatchCoordinator } from "./match-coordinator.js";
 
 export default {
   async fetch(request, env) {
     const { pathname, searchParams } = new URL(request.url);
+    const chat = pathname === "/api/matches/demo/chat";
+    if (pathname === "/ws/chat") {
+      if (request.method !== "GET") return new Response(null, { status: 405, headers: { Allow: "GET" } });
+      const ids = searchParams.getAll("matchId");
+      if (ids.length !== 1 || ids[0] !== "demo") return new Response(null, { status: 404 });
+      if (request.headers.get("Upgrade")?.toLowerCase() !== "websocket")
+        return new Response("WebSocket required", { status: 426 });
+      return env.CHAT.getByName("demo").fetch(request);
+    }
+    if (chat && request.method === "GET") return env.CHAT.getByName("demo").fetch(new Request(request.url));
     const simulate = ["simulate", "simulation/start", "simulation/pause", "simulation/status"]
       .some(action => pathname === "/api/matches/demo/" + action);
     const auth = ["/api/auth/signup", "/api/auth/login", "/api/auth/me", "/api/auth/logout"].includes(pathname);
@@ -11,9 +22,9 @@ export default {
     const board = pathname === "/api/matches/demo/leaderboard";
     if (board && request.method === "GET" && !request.headers.has("Authorization"))
       return env.MATCHES.getByName("demo").fetch(new Request(request.url));
-    if (auth || simulate || predict || board) {
+    if (auth || simulate || predict || board || chat) {
       const method = board || pathname === "/api/auth/me" ? "GET" : "POST";
-      if (request.method !== method) return new Response(null, { status: 405, headers: { Allow: method } });
+      if (request.method !== method) return new Response(null, { status: 405, headers: { Allow: chat ? "GET, POST" : method } });
       if (!auth && !request.headers.has("Authorization")) {
         return Response.json({ error: "Login required." }, { status: 401 });
       }
@@ -24,6 +35,32 @@ export default {
       }));
       if (!identity.ok) return identity;
       const { user } = await identity.json();
+      if (chat) {
+        if (user.role !== "fan") return Response.json({ error: "Fans only." }, { status: 403 });
+        if (!/^application\/json(?:;|$)/i.test(request.headers.get("Content-Type") ?? ""))
+          return Response.json({ error: "Send JSON." }, { status: 415 });
+        let text;
+        try {
+          const reader = request.body.getReader();
+          const decoder = new TextDecoder("utf-8", { fatal: true });
+          let size = 0, body = "";
+          while (true) {
+            const { value, done } = await reader.read();
+            if (done) break;
+            size += value.byteLength;
+            if (size > 4096) {
+              reader.cancel().catch(() => {});
+              return Response.json({ error: "Chat request too large." }, { status: 413 });
+            }
+            body += decoder.decode(value, { stream: true });
+          }
+          text = JSON.parse(body + decoder.decode())?.text;
+        } catch { return Response.json({ error: "Invalid JSON." }, { status: 400 }); }
+        const { id, name, role } = user;
+        return env.CHAT.getByName("demo").fetch(new Request(request.url, {
+          method: "POST", body: JSON.stringify({ user: { id, name, role }, text }),
+        }));
+      }
       if (predict || board) {
         if (predict && user.role !== "fan") return Response.json({ error: "Fans only." }, { status: 403 });
         let pick;

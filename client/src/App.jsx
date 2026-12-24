@@ -1,3 +1,4 @@
+import Chat from "./Chat.jsx";
 import Picks from "./Picks.jsx";
 import { useEffect, useState } from "react";
 import { watchDemo } from "./feed.js";
@@ -112,7 +113,10 @@ export default function App() {
           <Batting card={match.batting} score={match.score} />
           {match.firstInningsBatting && <Batting card={match.firstInningsBatting} score={match.firstInningsScore} />}
         </div>
-        <Timeline {...view} />
+        <div className="stack">
+          <Timeline {...view} />
+          <Chat session={session} />
+        </div>
       </div> : <p>{status === "Reconnecting" ? "Match unavailable. Retrying automatically…" : "Loading the scoreboard…"}</p>}
     </main>
   </>;
