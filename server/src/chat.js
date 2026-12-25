@@ -67,7 +67,7 @@ export class ChatRoom {
       try { socket.send(payload); }
       catch { try { socket.close(1011, "Send failed"); } catch { /* disconnected */ } }
     }
-    return json({ message }, 201);
+    return json({ message, moderation: this.env.AI || this.env.CHAT_AI_TOKEN ? "workers-ai" : "local" }, 201);
   }
 
   webSocketMessage(socket) {

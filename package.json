@@ -8,6 +8,8 @@
   },
   "scripts": {
     "dev": "vite",
+    "dev:ai": "vite --mode hosted",
+    "check:ai": "node scripts/check-ai.mjs",
     "setup:local": "node scripts/setup-local.mjs",
     "check:sockets": "node scripts/check-sockets.mjs",
     "test": "vitest run",

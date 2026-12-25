@@ -2,13 +2,13 @@
 
 [Setup and feature status](README.md) · [Scoring engine](server/src/cricket/scoring.js) · [Scoring tests](tests/scoring.test.js)
 
-## Implementation status · 23 December 2026
+## Implementation status · 24 December 2026
 
 | Component | Current behaviour |
 |---|---|
 | React and Cloudflare Worker | Deployed on 22 December. The page checks `GET /api/health` and supports retries. |
 | Scoring engine | Used by both the local match coordinator and the CLI. |
-| AI feasibility benchmark | A standalone runner evaluates synthetic cases. Chat uses a local classifier with optional hosted review. |
+| AI feasibility benchmark | A standalone runner evaluates synthetic cases. The hosted app uses the AI binding for chat review, commentary and Ask. Live model verification is pending. |
 | Match services | Local Durable Object alarms drive SQLite writes and two HTTP read routes. The local scoreboard also consumes a read-only WebSocket feed. Predictions and fan chat also run locally. Public verification is pending. |
 
 ## Local match and account flow
@@ -22,6 +22,10 @@ flowchart TD
     Worker -->|Viewer reads and verified admin actions| MatchCoordinator
     MatchCoordinator --> Deliveries[(Deliveries)]
     MatchCoordinator -->|Replay and live events| UI
+    Worker -->|Validated fan| ChatRoom
+    ChatRoom -->|Moderate before publishing| AI[Workers AI]
+    MatchCoordinator -->|Classify question or generate line| AI
+    MatchCoordinator --> Facts[(Verified lines and Ask limits)]
 ```
 
 The match snapshot includes the last 80 persisted deliveries from the current cycle in ascending order. The React feed retains those events alongside the match and appends only successfully applied events. A new cycle clears the old timeline. The screen reverses a copy for display and filters locally. Full history stays available at the balls endpoint.
@@ -183,7 +187,7 @@ The [local demo](scripts/simulate-match.mjs) passes each ball to `applyMatchDeli
 
 ## Target match architecture
 
-The coordinator, generator, SQLite and HTTP replay run locally. Local broadcasting and replay are implemented. Predictions and chat run locally. Commentary and Ask remain planned.
+The coordinator, generator, SQLite and HTTP replay run locally. Local broadcasting and replay are implemented. Predictions and chat run locally. Commentary and Ask have local and hosted paths.
 
 ```mermaid
 flowchart TD
@@ -240,7 +244,7 @@ The [client](client/src/feed.js) handles duplicates and gaps before passing a de
 
 The server verifies bearer credentials and roles for simulation. The demo admin may control synthetic matches only. Keep service credentials separate from demo logins. Enforce chat limits per fan and authorize requests before spending AI quota.
 
-The React match screen shows live scores, batting cards and recent deliveries. Predictions and standings run locally. Chat is available. Ask is planned. Show loading, empty, stale, reconnecting and error states. Preserve keyboard focus and avoid announcing every feed update to screen readers.
+The React match screen shows live scores, batting cards and recent deliveries. Predictions and standings run locally. Chat is available. Signed-in users can ask about recorded play. Show loading, empty, stale, reconnecting and error states. Preserve keyboard focus and avoid announcing every feed update to screen readers.
 
 ### Fan chat
 
@@ -267,13 +271,19 @@ The v3 migration adds a separate SQLite-backed ChatRoom. It never calls the matc
 
 The Worker checks fan identity before reading up to 4096 bytes of JSON. The room accepts 1–280 UTF-16 code units after trimming. The sliding window counts validated attempts per fan over ten seconds, including moderation rejections. A synchronous SQLite check and reservation precede any model await. Expired slots are removed on subsequent valid posts. Only approved text is inserted. Concurrent messages are ordered by completion. A public feed uses display names, which are not verified identities. Repeated posts from many separate accounts and exhaustion of any hosted quota need further production controls.
 
-### AI feasibility and planned integration
+### Workers AI and grounded answers
 
-The [standalone benchmark](ai-check/README.md) includes 100 synthetic deliveries, 24 moderation cases and 20 questions. The [offline tests](tests/ai-check.test.js) exercise the fixtures, answer keys and evaluation logic. Truncated responses count as failures. The offline results cannot establish model accuracy, latency or production cost.
+The [provider adapter](server/src/workers-ai.js) uses the server-side AI binding for IBM Granite 4.0 H Micro. The Vite plugin supplies the binding during hosted development and production builds. Inference has a 4.5-second application deadline. Timing out stops waiting locally and may still consume provider quota. No API key is delivered to React.
 
-- **Commentary.** Generate one line per committed delivery after broadcasting the score. Validate the line against that event and share it across viewers. Track missing sequences and limit retries to the available quota.
-- **Ask.** Let the model identify a supported question. Calculate numerical answers from stored match facts and refuse unsupported questions.
-- **Chat.** Moderate before storing or broadcasting a message. Return HTTP 422 for abuse. If moderation fails, withhold the text and offer a retry.
+**Commentary.** SQLite commits the delivery, pick settlement and next alarm before any broadcast. A delivery already has a factual scorebook line or a previously validated generation. The coordinator broadcasts immediately. On a cache miss, background work asks the model for one permitted sentence for that delivery. Only a matching sentence is accepted. This limits variety but rules out invented distances, players, runs and context. The commentary table maps the exact input facts (striker ID, type, bat runs, extras and wicket flag) to a verified line. The current generator has 11 outcomes and 22 batters, so the cache can hold at most 242 different keys. Matching concurrent deliveries share one request. Failure leaves the factual line visible and pauses new attempts for 30 seconds. The next matching delivery can trigger a retry.
+
+The ordinary replay log remains immutable. The browser opts in with `commentary=1` on the match socket. It receives separate `{type:"commentary",updates:[{seq,commentary,commentarySource}]}` frames, including a refresh of the latest 80 deliveries before the ready frame. An update can change the line and attribution only. It cannot advance the cursor or rescore a ball. The snapshot and `/api/matches/demo/balls?since=0&commentary=1` use the latest validated lines. Omit the flag to read the original events.
+
+**Ask.** The Worker authenticates a bounded JSON request and forwards the identity and question. A rolling 60-second limit uses SQLite rows with account ID and time. Rejections for unsupported questions use a slot. The coordinator captures one immutable match state derived from committed deliveries and the latest ball. The model selects a supported lookup. A server parser independently checks the whole question and innings scope. Unsupported input is refused before inference. Disagreement or an unavailable provider uses the validated local lookup. The server computes every number and includes the source cycle, innings and sequence. The answer stays tied to that event while more balls arrive. Arbitrary player analytics, weather, future outcomes and previous match cycles are out of scope. This deliberately narrow grammar can reject valid paraphrases.
+
+**Chat.** A local filter rejects clear abuse first. Hosted review of the remaining messages accepts only an explicit allow or block. Invalid responses withhold publication. Moderation runs in the separate chat object.
+
+The [benchmark](ai-check/README.md) contains 100 synthetic deliveries, 24 moderation cases and 20 questions. Offline checks use controlled responses and cannot establish live accuracy, latency, availability or cost.
 
 ## Trade-offs and validation
 

@@ -277,3 +277,45 @@ test("anonymous clients cannot control the clock", async () => {
   for (const action of ["pause", "start", "status"])
     expect((await request("/demo/simulation/" + action, "POST")).status).toBe(401);
 });
+
+test("pending AI cannot hold a delivery, rewrite its replay or race an Ask snapshot", async () => {
+  const work = [], frames = [], finish = [];
+  const AI = { run: () => new Promise(resolve => finish.push(response => resolve({ response }))) };
+  coordinator = new MatchCoordinator({
+    storage, waitUntil: task => work.push(task),
+    getWebSockets: tag => [{ readyState: 1, send: data => frames.push([tag, JSON.parse(data)]) }],
+  }, { AI });
+  await snapshot();
+  await tick(0.4);
+  expect(frames[0][1]).toMatchObject({ type: "ball", seq: 1, commentarySource: "scorebook" });
+  const ask = coordinator.fetch(new Request("https://local/api/matches/demo/ask", {
+    method: "POST", body: JSON.stringify({ id: "one", question: "score" }),
+  }));
+  await vi.waitFor(() => expect(finish.length).toBe(2));
+  await tick(0);
+  expect(frames[1][1].seq).toBe(2);
+  finish[2]("No runs added.");
+  await work[1];
+  finish[1]("score");
+  finish[0]("A single adds one.");
+  await Promise.all(work);
+  expect((await (await ask).json()).source.seq).toBe(1);
+  expect(frames.slice(2).map(([tag,frame]) => [tag, frame.updates[0].seq])).toEqual([["commentary",2],["commentary",1]]);
+  coordinator = new MatchCoordinator({ storage, getWebSockets: () => [] }, { AI });
+  expect((await snapshot()).recent[0].commentary).toBe("A single adds one.");
+  const enhanced = await (await request("/demo/balls?since=0&commentary=1")).json();
+  expect(enhanced.balls[1].commentary).toBe("No runs added.");
+  expect(await history(0)).toEqual(frames.slice(0,2).map(([,frame]) => frame));
+});
+
+test("Ask quota survives restart, is per user and expires at 60 seconds", async () => {
+  const ask = id => coordinator.fetch(new Request("https://local/api/matches/demo/ask", {
+    method: "POST", body: JSON.stringify({ id, question: "Who will win?" }),
+  }));
+  for (let i=0; i<10; i++) expect((await ask("a")).status).toBe(200);
+  coordinator = new MatchCoordinator({ storage, getWebSockets: () => [] });
+  expect((await ask("a")).status).toBe(429);
+  expect((await ask("b")).status).toBe(200);
+  clock.mockReturnValue(61000);
+  expect((await ask("a")).status).toBe(200);
+});

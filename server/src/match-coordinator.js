@@ -1,3 +1,5 @@
+import { Commentary } from "./commentary.js";
+import { answerQuestion } from "./ask.js";
 import { Predictions } from "./predictions.js";
 import { generateDelivery } from "./cricket/generator.js";
 import {
@@ -13,10 +15,15 @@ const INTERVAL_MS = 2800;
 const headers = { "Cache-Control": "no-store" };
 
 export class MatchCoordinator {
-  constructor(ctx) {
+  constructor(ctx, env = {}) {
     this.ctx = ctx;
     this.storage = ctx.storage;
     this.sql = ctx.storage.sql;
+    this.ai = env.AI;
+    this.commentary = new Commentary(this.sql, this.ai);
+    this.sql.exec("CREATE TABLE IF NOT EXISTS asks (fan TEXT, at INTEGER)");
+    this.sql.exec("CREATE INDEX IF NOT EXISTS asks_by_time ON asks(at)");
+    this.sql.exec("CREATE INDEX IF NOT EXISTS asks_by_fan ON asks(fan)");
     this.picks = new Predictions(this.sql);
     this.sql.exec(`CREATE TABLE IF NOT EXISTS deliveries (
       seq INTEGER PRIMARY KEY,
@@ -58,6 +65,17 @@ export class MatchCoordinator {
 
   async fetch(request) {
     const path = new URL(request.url).pathname;
+    if (path === "/api/matches/demo/ask" && request.method === "POST") {
+      const { id, question } = await request.json();
+      const now = Date.now();
+      this.sql.exec("DELETE FROM asks WHERE at<=?", now - 60000);
+      const [row] = this.sql.exec("SELECT COUNT(*) AS n FROM asks WHERE fan=?", id);
+      if (row.n >= 10) return Response.json({ error: "Ask limit reached. Try again in a minute." }, { status: 429, headers });
+      this.sql.exec("INSERT INTO asks VALUES(?,?)", id, now);
+      // Pin one immutable snapshot before inference. No client scores are trusted.
+      const last = this.last && { ...this.last, ...this.commentary.describe(this.last) };
+      return Response.json(await answerQuestion(question, this.match, last, this.ai), { headers });
+    }
     if (request.method === "POST" && path.startsWith("/api/matches/demo/simulation/")) {
       return this.control(path.split("/").at(-1));
     }
@@ -81,12 +99,16 @@ export class MatchCoordinator {
     const url = new URL(request.url);
     const match = this.match;
     const lastSeq = match.score.lastSeq;
+    const enhanced = url.searchParams.get("commentary") === "1";
     if (url.pathname === "/api/matches") {
       const snapshot = {
         id: match.matchId,
         ...match,
         recent: this.sql.exec("SELECT event FROM deliveries WHERE seq >= ? AND seq <= ? ORDER BY seq DESC LIMIT 80",
-          this.cycleStart, lastSeq).toArray().reverse().map(row => JSON.parse(row.event)),
+          this.cycleStart, lastSeq).toArray().reverse().map(row => {
+            const event = JSON.parse(row.event);
+            return { ...event, ...this.commentary.describe(event) };
+          }),
         lastSeq,
         scoreboard: getScoreboard(match.score),
         target: getTarget(match),
@@ -96,13 +118,13 @@ export class MatchCoordinator {
     }
 
     const since = Number(url.searchParams.get("since"));
-    if (url.pathname === "/ws") return this.subscribe(since, lastSeq);
-    return historyResponse(this.sql, since, lastSeq);
+    if (url.pathname === "/ws") return this.subscribe(since, lastSeq, enhanced);
+    return historyResponse(this.sql, since, lastSeq, enhanced ? this.commentary : null);
   }
 
-  subscribe(since, through) {
+  subscribe(since, through, enhanced) {
     const [client, server] = Object.values(new WebSocketPair());
-    this.ctx.acceptWebSocket(server);
+    this.ctx.acceptWebSocket(server, enhanced ? ["commentary"] : []);
     const response = new Response(null, { status: 101, webSocket: client });
 
     // There is no await between registration, SQLite replay and the ready frame.
@@ -124,7 +146,18 @@ export class MatchCoordinator {
     }
     if (cursor !== end) server.close(1011, "History gap");
     else if (end < through) server.close(4008, "Continue replay");
-    else server.send(JSON.stringify({ type: "ready", through }));
+    else {
+      // Refresh the visible window, including lines completed during a disconnect.
+      if (enhanced) {
+        const updates = this.sql.exec("SELECT event FROM deliveries WHERE seq>=? AND seq<=? ORDER BY seq",
+          Math.max(through - 79, this.cycleStart), through).toArray().map(row => {
+            const ball = JSON.parse(row.event);
+            return { seq: ball.seq, ...this.commentary.describe(ball) };
+          });
+        server.send(JSON.stringify({ type: "commentary", updates }));
+      }
+      server.send(JSON.stringify({ type: "ready", through }));
+    }
     return response;
   }
 
@@ -182,6 +215,7 @@ export class MatchCoordinator {
       : next.score;
     const event = { type: "ball", ...ball, timestamp: now, score };
 
+    Object.assign(event, this.commentary.describe(event));
     let payload;
     await this.storage.transaction(async () => {
       event.leaderboard = this.picks.settle(event, next, cycleStart);
@@ -199,7 +233,20 @@ export class MatchCoordinator {
     this.match = next;
     this.cycleStart = cycleStart;
     this.dueAt = dueAt;
-    for (const socket of this.ctx.getWebSockets()) {
+    this.broadcast(payload);
+    // Queue inference only after the score is committed and broadcast.
+    if (this.ai && event.commentarySource !== "workers-ai") {
+      this.ctx.waitUntil(this.commentary.generate(event).then(line => {
+        if (line) this.broadcast(JSON.stringify({
+          type: "commentary", updates: [{ seq: event.seq, ...line }],
+        }), "commentary");
+      }).catch(() => { /* Verified scorebook text remains visible. */ }));
+    }
+    return event;
+  }
+
+  broadcast(payload, tag) {
+    for (const socket of this.ctx.getWebSockets(tag)) {
       if (socket.readyState !== 1) continue;
       try {
         socket.send(payload);
@@ -208,12 +255,11 @@ export class MatchCoordinator {
         try { socket.close(1011, "Send failed"); } catch { /* already gone */ }
       }
     }
-    return event;
   }
 }
 
 // Freeze the upper bound at request time. Send all rows in bounded chunks.
-function historyResponse(sql, since, through) {
+function historyResponse(sql, since, through, commentary) {
   let cursor = since;
   const encoder = new TextEncoder();
   const stream = new ReadableStream({
@@ -236,7 +282,11 @@ function historyResponse(sql, since, through) {
         if (row.seq !== cursor + 1) throw new Error("Delivery gap");
         cursor = row.seq;
       }
-      controller.enqueue(encoder.encode(prefix + rows.map(row => row.event).join(",")));
+      controller.enqueue(encoder.encode(prefix + rows.map(row => {
+        if (!commentary) return row.event;
+        const ball = JSON.parse(row.event);
+        return JSON.stringify({ ...ball, ...commentary.describe(ball) });
+      }).join(",")));
     },
   });
   return new Response(stream, {

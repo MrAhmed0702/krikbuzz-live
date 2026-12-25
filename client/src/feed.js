@@ -8,6 +8,14 @@ export function createFeed(snapshot) {
     get current() { return match; },
     get recent() { return recent; },
     get hasGap() { return pending.size > 0; },
+    annotate(updates) {
+      const lines = new Map(updates.map(line => [line.seq, line]));
+      recent = recent.map(ball => {
+        const line = lines.get(ball.seq);
+        if (!line || typeof line.commentary !== "string") return ball;
+        return { ...ball, commentary: line.commentary, commentarySource: line.commentarySource };
+      });
+    },
     receive(ball) {
       if (ball.type !== "ball" || !Number.isSafeInteger(ball.seq)) throw new Error("Bad frame");
       if (ball.seq <= match.score.lastSeq) return;
@@ -51,7 +59,7 @@ export function watchDemo(onMatch, onStatus) {
       }
 
       onStatus("Catching up");
-      const url = new URL("/ws?matchId=demo&since=" + feed.current.score.lastSeq, location.href);
+      const url = new URL("/ws?matchId=demo&commentary=1&since=" + feed.current.score.lastSeq, location.href);
       url.protocol = location.protocol === "https:" ? "wss:" : "ws:";
       const ws = new WebSocket(url);
       socket = ws;
@@ -74,7 +82,8 @@ export function watchDemo(onMatch, onStatus) {
             onStatus("Live");
             return;
           }
-          feed.receive(frame);
+          if (frame.type === "commentary") feed.annotate(frame.updates);
+          else feed.receive(frame);
           onMatch({ match: feed.current, recent: feed.recent });
           if (feed.hasGap) ws.close(4001, "Request missing balls");
         } catch {

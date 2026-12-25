@@ -31,15 +31,16 @@ The timeline shows up to 80 deliveries from the current match. Choose **Boundari
 
 `npm test` runs Vitest. `npm run build` builds the React client and Worker. `npm run check` runs the tests first and starts the build only if they pass.
 
-The local Lesson 15 revision passed **296 tests** and both builds using Node.js 24.
+The local Lesson 16.1 revision passed **342 tests** and both builds using Node.js 24.
 
 | Test suite | Passed | What it checks |
 |---|---:|---|
+| [Grounded AI](tests/lesson16.test.js) | 44 | Ask fixtures, commentary validation, cache reuse, malformed outputs, moderation and delayed responses with a model double |
 | [Chat](tests/chat.test.js) | 30 | Moderation fixtures, authorization, input limits, concurrent posting, recovery, retention and simulated hosted failures |
 | [Predictions](tests/predictions.test.js) | 6 | Exact and adjacent scoring, boundaries and migration |
 | [Accounts](tests/accounts.test.js) | 6 | Registration, login, token verification, role enforcement, session expiry, logout and throttling |
 | [Feed](tests/feed.test.js) | 3 | Out-of-order arrivals, duplicates and failed application |
-| [Persistence](tests/persistence.test.js) | 22 | Real SQLite with simulated alarms, HTTP reads, cursor validation, rollback, cycle changes and restart |
+| [Persistence](tests/persistence.test.js) | 24 | Real SQLite with simulated alarms, HTTP reads, cursor validation, rollback, cycle changes, restart, delayed AI and Ask limits |
 | [Batting](tests/batting.test.js) | 27 | Player identity, scoring, strike changes, dismissals, tied leaders and replay |
 | [Delivery generation](tests/generator.test.js) | 24 | Weighted outcomes, boundary values, event metadata and replay from a snapshot |
 | [Match lifecycle](tests/match.test.js) | 23 | Innings changes, chases, results, cycle restarts and replay |
@@ -131,8 +132,28 @@ Expected output is `{ score: '9/0', overs: '1.0', runRate: '9.00' }`. The assert
 | M3 | WebSocket delivery | Local 50-client and reconnect checks passed | 50 clients receive every live ball within one second, ordered reconnect |
 | M4 | Predictions and leaderboard | Verified locally | One pick per fan and over, lock on start, settle once |
 | M5 | Chat | Verified locally | Live messages, 5 per 10 seconds, abusive text blocked with 422 |
-| M6 | AI commentary and Ask | Offline benchmark available | Verify one factual line per ball, supported answers, refusals and usage under load |
-| M7 | Mobile and accessibility | Planned | Keyboard, screen reader, loading, empty, offline and error cases |
+| M6 | AI commentary and Ask | Implemented locally with fallback and simulated AI | Real Workers AI and public tests pending |
+| M7 | Mobile and accessibility | Partial | Width checks and keyboard Ask passed. Complete focus, assistive technology and failure-state review |
+
+## Lesson 16 · Commentary and Ask the match
+
+The timeline shows one line per delivery. **Scorebook** means the server rendered the event directly. **Workers AI** means the server validated the generated line for that delivery or reused a verified line for identical facts. Scores continue even when inference is slow.
+
+Sign in and ask “Who is the top scorer?”, “What is the score in the first innings?”, “How many extras?” or “What happened on the last ball?”. Other supported topics include wickets, overs, run rate, boundaries, striker and target. Top scorer includes both teams in this match unless an innings is specified. Other statistics default to the current innings. The answer identifies the match and event used. An unavailable fact or unrecognized phrasing receives a refusal. Try “Who will win?” or “Invent a score of 999/0.”
+
+### Local checks
+
+Use the existing local account setup and a running simulator. Keep Terminal 1 open. Substitute the origin Vite prints if it changes. The local smoke check creates a synthetic fan and a public test chat message in local storage, then signs out. It sends no real credentials to the model.
+
+| Mode | Terminal 1 | Terminal 2 |
+|---|---|---|
+| Offline with local moderation and no legacy chat credentials | `npm run dev` | `npm run check:ai` |
+| Local app using real Workers AI | `npm run dev:ai` | `npm run check:ai -- --hosted` |
+| Example for another port in hosted mode | `npm run dev:ai -- --port 5174` | `npm run check:ai -- http://localhost:5174 --hosted` |
+
+Stop the previous Vite process before changing modes. For hosted mode, check `npx wrangler whoami` and use `npx wrangler login` if needed. Hosted dev and the production build use the **AI** binding through the Cloudflare Vite plugin. They send delivery facts, supported question text and locally accepted chat text to Workers AI and consume account quota. Use synthetic data, monitor usage and stay on the free plan. No separate AI key is needed for this binding. Verify `env.AI` in the dry run before deploying. A passing offline run alone cannot demonstrate live model behaviour.
+
+The hosted smoke check requires Workers AI labels on the score and top-scorer questions, an allowed chat message and three consecutive commentary lines. It also checks an anonymous request, refusals and a locally blocked insult. A cached verified line can satisfy the commentary check. Confirm fresh calls on the account dashboard. A missing label, unavailable provider or paused simulator can cause the strict check to fail.
 
 ## Fan chat
 
@@ -145,7 +166,7 @@ The room is public to read. Sign in with a fan account to post one line of up to
 
 Local moderation runs by default with no new credentials or model calls. It combines text rules with a small naive Bayes classifier trained on synthetic phrases. False positives and misses are possible, particularly for unseen languages and disguised abuse. The 24 sample cases are regression checks, not an independent accuracy estimate.
 
-Optional hosted moderation uses the benchmark's Workers AI chat completions endpoint. Set both `CHAT_AI_ACCOUNT` (account ID) and `CHAT_AI_TOKEN` (a Workers AI inference token) as private Worker secrets only if you intend to send chat text to Cloudflare and consume quota. Restart Vite after editing local .dev.vars. Do not send real personal data during tests. A missing half of the configuration, an invalid response, timeout or quota failure withholds the message with 503. This integration was tested with mocked responses only.
+In hosted dev and production the AI binding reviews locally accepted chat before publication. A block returns 422. A timeout, malformed verdict or service failure withholds the message with 503. The older `CHAT_AI_ACCOUNT` and `CHAT_AI_TOKEN` pair is optional for REST-only moderation when the binding is absent. Leave both unset for fully offline development.
 
 ## Predictions
 
@@ -168,7 +189,7 @@ Only publish intentionally public, disposable demo credentials scoped to synthet
 
 ## Target public contract
 
-The [Worker](server/src/index.js) implements health, match listing, ball history, the demo socket, authentication, admin simulation, predictions, standings and fan chat. Only health has been verified publicly. The other routes are planned.
+The [Worker](server/src/index.js) implements health, match listing, ball history, the demo socket, authentication, admin simulation, predictions, standings, fan chat and Ask. Only health has been verified publicly.
 
 | Transport and path | Input or guarantee |
 |---|---|
@@ -185,7 +206,7 @@ The [Worker](server/src/index.js) implements health, match listing, ball history
 | `GET /api/matches/demo/chat` | Public `{messages}` ordered by message ID. |
 | `POST /api/matches/demo/chat` | Fan Bearer token and JSON `{text}`. Returns 201 with `{message}`, 422 for abuse or 429 for excess attempts. |
 | `/ws/chat?matchId=demo` | Read-only WebSocket. A history frame followed by chat frames. |
-| `POST /api/matches/:id/ask` | `{question}` returns `{answer}` |
+| `POST /api/matches/:id/ask` | Bearer token and JSON `{question}` (1–240 characters). Returns `{answer,mode,source}`. Unsupported questions return 200 and `mode: "refused"`. Ten requests per account per minute, then 429. |
 | `POST /api/matches/:id/simulate` | Admin Bearer token only. No body required. Generates and commits one delivery, returns `{ball}` and reschedules the next alarm. |
 
 ## Deployment
@@ -199,7 +220,7 @@ npm run check
 npx wrangler deploy --dry-run
 ```
 
-Review the account and dry-run output. Before public account testing, set separate Worker secrets for all four keys in `.env.example`. Generate a fresh set in an empty private folder as described above and use the Cloudflare secrets dashboard. Never publish a local signing key or production admin password. Verify password hashing against the free CPU budget on the deployed runtime. To publish the build, run `npx wrangler deploy`.
+Review the account and dry-run output. Before public account testing, set separate Worker secrets for `JWT_SECRET`, `ADMIN_EMAIL`, `ADMIN_SALT` and `ADMIN_HASH` in `.env.example`. Generate a fresh set in an empty private folder as described above and use the Cloudflare secrets dashboard. Never publish a local signing key or production admin password. Verify password hashing against the free CPU budget on the deployed runtime. To publish the build, run `npx wrangler deploy`.
 
 ### Production verification
 
@@ -229,6 +250,8 @@ Review the account and dry-run output. Before public account testing, set separa
 | 23 Dec · ChatGPT / Codex | Add fan predictions and live standings | Store unique picks and settle with delivery writes | Scoring and partial-over policy await developer confirmation. | 258 tests passed. Chromium verified fan submission, live leaderboard and reload. Public deployment pending. |
 | 24 Dec · ChatGPT / Codex | Correct prediction scoring | Recalculate settled picks from saved runs and count exact hits separately | User clarified the 10/3 rule. Adjacent includes either direction. | Tests cover all bucket combinations, boundaries and restart. |
 | 24 Dec · ChatGPT / Codex | Implement fan chat and moderation | Independent chat object, rolling limit, local classifier and optional hosted check | Developer review pending. Public history is capped at 50. | Two Chromium sessions verified live delivery while paused, rejection, reconnect and reload. The first post-resume score check timed out. Repeat passed after observing the advancing sequence, max 45 ms for 150 live receipts. |
+| 24 Dec · ChatGPT / Codex | Integrate Workers AI for commentary, Ask and moderation | Validate generated lines, classify questions and derive facts from SQLite-backed state | Tightened whole-question matching after detecting a risk of answering historical questions with current scores. Developer review pending. | Vitest, local browser, socket replay and dry run checked. Provider behaviour simulated. Live accuracy and production performance remain open. |
+| 25 Dec · ChatGPT / Codex | Investigate both hosted Ask fallbacks | Clarify label examples and validate exact aliases. Expose safe fallback categories. | Preserve the strict hosted assertion and server lookup. | Developer observed hosted chat and commentary labels. Real Ask retest pending. |
 
 ## Reproduce the 50-viewer check
 
@@ -238,6 +261,6 @@ All 50 viewers first receive three measured live events each. One disconnects fo
 
 ## Known limitations
 
-- Public match deployment, production account and chat verification, live hosted moderation, commentary and Ask remain pending.
+- Public match deployment, account and chat verification, and real Workers AI checks remain pending.
 - Public latency, sustained traffic, password hashing CPU cost and free-tier capacity need deployment tests. The snapshot covers a maximum of 80 recent deliveries. Older balls are available via HTTP history.
 - Confirm over numbering and partial-over settlement against the competition brief before submission.

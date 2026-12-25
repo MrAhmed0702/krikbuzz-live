@@ -1,3 +1,4 @@
+import Ask from "./Ask.jsx";
 import Chat from "./Chat.jsx";
 import Picks from "./Picks.jsx";
 import { useEffect, useState } from "react";
@@ -83,7 +84,10 @@ function Timeline({ recent, match }) {
         return <li key={ball.seq}>
           <div className="stamp">{board.overs}<small>#{ball.seq}</small></div>
           <Chip ball={ball} />
-          <div className="detail"><b>{outcome(ball)[1]}</b><small>{batter?.name} · Inn {ball.innings}</small></div>
+          <div className="detail">
+            <b>{ball.commentary || outcome(ball)[1]}</b>
+            <small>{batter?.name} · Inn {ball.innings} · {ball.commentarySource === "workers-ai" ? "Workers AI" : "Scorebook"}</small>
+          </div>
           <b>{board.score}</b>
         </li>;
       })}
@@ -109,6 +113,7 @@ export default function App() {
       {match ? <div className="layout">
         <div className="stack">
           <Score {...view} />
+          <Ask key={session?.user.id ?? "guest"} session={session} />
           <Picks key={match.cycle + (session?.user.id ?? "guest")} {...view} session={session} status={status} />
           <Batting card={match.batting} score={match.score} />
           {match.firstInningsBatting && <Batting card={match.firstInningsBatting} score={match.firstInningsScore} />}

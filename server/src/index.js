@@ -5,6 +5,7 @@ export { MatchCoordinator } from "./match-coordinator.js";
 export default {
   async fetch(request, env) {
     const { pathname, searchParams } = new URL(request.url);
+    const ask = pathname === "/api/matches/demo/ask";
     const chat = pathname === "/api/matches/demo/chat";
     if (pathname === "/ws/chat") {
       if (request.method !== "GET") return new Response(null, { status: 405, headers: { Allow: "GET" } });
@@ -22,7 +23,7 @@ export default {
     const board = pathname === "/api/matches/demo/leaderboard";
     if (board && request.method === "GET" && !request.headers.has("Authorization"))
       return env.MATCHES.getByName("demo").fetch(new Request(request.url));
-    if (auth || simulate || predict || board || chat) {
+    if (auth || simulate || predict || board || chat || ask) {
       const method = board || pathname === "/api/auth/me" ? "GET" : "POST";
       if (request.method !== method) return new Response(null, { status: 405, headers: { Allow: chat ? "GET, POST" : method } });
       if (!auth && !request.headers.has("Authorization")) {
@@ -35,8 +36,8 @@ export default {
       }));
       if (!identity.ok) return identity;
       const { user } = await identity.json();
-      if (chat) {
-        if (user.role !== "fan") return Response.json({ error: "Fans only." }, { status: 403 });
+      if (chat || ask) {
+        if (chat && user.role !== "fan") return Response.json({ error: "Fans only." }, { status: 403 });
         if (!/^application\/json(?:;|$)/i.test(request.headers.get("Content-Type") ?? ""))
           return Response.json({ error: "Send JSON." }, { status: 415 });
         let text;
@@ -50,12 +51,20 @@ export default {
             size += value.byteLength;
             if (size > 4096) {
               reader.cancel().catch(() => {});
-              return Response.json({ error: "Chat request too large." }, { status: 413 });
+              return Response.json({ error: "Request too large." }, { status: 413 });
             }
             body += decoder.decode(value, { stream: true });
           }
-          text = JSON.parse(body + decoder.decode())?.text;
+          const input = JSON.parse(body + decoder.decode());
+          text = ask ? input?.question : input?.text;
         } catch { return Response.json({ error: "Invalid JSON." }, { status: 400 }); }
+        if (ask) {
+          if (typeof text !== "string" || !text.trim() || text.length > 240)
+            return Response.json({ error: "Enter a question of 1–240 characters." }, { status: 400 });
+          return env.MATCHES.getByName("demo").fetch(new Request(request.url, {
+            method: "POST", body: JSON.stringify({ id: user.id, question: text.trim() }),
+          }));
+        }
         const { id, name, role } = user;
         return env.CHAT.getByName("demo").fetch(new Request(request.url, {
           method: "POST", body: JSON.stringify({ user: { id, name, role }, text }),
