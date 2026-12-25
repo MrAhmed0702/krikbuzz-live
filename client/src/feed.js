@@ -32,18 +32,18 @@ export function createFeed(snapshot) {
 }
 
 export function watchDemo(onMatch, onStatus) {
-  const controller = new AbortController();
+  let controller;
   let feed, socket, timer, watchdog;
   let retries = 0;
 
-  function retry() {
+  function retry(controller) {
     if (controller.signal.aborted) return;
     onStatus("Reconnecting");
     const ceiling = Math.min(10000, 500 * 2 ** retries++);
-    timer = setTimeout(connect, ceiling * (0.5 + Math.random() / 2));
+    timer = setTimeout(reconnect, ceiling * (0.5 + Math.random() / 2));
   }
 
-  async function connect() {
+  async function connect(controller) {
     try {
       if (!feed) {
         const response = await fetch("/api/matches", {
@@ -53,7 +53,8 @@ export function watchDemo(onMatch, onStatus) {
         const { matches } = await response.json();
         if (controller.signal.aborted) return;
         const { id, scoreboard, result, lastSeq, target, ...match } = matches[0];
-        if (lastSeq !== match.score.lastSeq) throw new Error("Stale cursor");
+        if (!Number.isSafeInteger(lastSeq) || lastSeq < 0 || !Array.isArray(match.recent) ||
+            !Array.isArray(match.batting?.batters) || lastSeq !== match.score.lastSeq) throw new Error("Stale cursor");
         feed = createFeed(match);
         onMatch({ match, recent: feed.recent });
       }
@@ -91,22 +92,46 @@ export function watchDemo(onMatch, onStatus) {
         }
       };
       ws.onclose = ({ code }) => {
-        clearTimeout(watchdog);
         if (controller.signal.aborted) return;
+        clearTimeout(watchdog);
         if (code === 4009) feed = undefined;
-        if (code === 4008) timer = setTimeout(connect, 0);
-        else retry();
+        if (code === 4008) timer = setTimeout(reconnect, 0);
+        else retry(controller);
       };
     } catch {
-      retry();
+      retry(controller);
     }
   }
 
-  connect();
-  return () => {
-    controller.abort();
+  // Keep the contiguous cursor across outages. Retire old callbacks before
+  // opening a new socket, including snapshots still waiting for HTTP.
+  function disconnect() {
+    controller?.abort();
     clearTimeout(timer);
     clearTimeout(watchdog);
     socket?.close();
+    socket = null;
+  }
+
+  function reconnect() {
+    disconnect();
+    if (!navigator.onLine) {
+      onStatus("Offline");
+      return;
+    }
+    controller = new AbortController();
+    connect(controller);
+  }
+
+  window.addEventListener("online", reconnect);
+  window.addEventListener("offline", reconnect);
+  reconnect();
+  return {
+    reconnect,
+    stop() {
+      window.removeEventListener("online", reconnect);
+      window.removeEventListener("offline", reconnect);
+      disconnect();
+    },
   };
 }

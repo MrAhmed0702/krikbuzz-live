@@ -4,7 +4,7 @@ Krikbuzz Live is a mobile cricket match centre for fans who lose connection mid-
 
 [Live application](https://krikbuzz-live.ahmedmochi.workers.dev) · [Health endpoint](https://krikbuzz-live.ahmedmochi.workers.dev/api/health) · [Architecture](ARCHITECTURE.md)
 
-**Project status · 24 December 2026**
+**Project status · 25 December 2026**
 
 - **Deployed on 22 December.** The React page checks the Cloudflare Worker and displays **API connected** when the health request succeeds.
 - **Tested locally.** The [generator](server/src/cricket/generator.js) produces deliveries for the [match controller](server/src/cricket/match.js) and [scoring engine](server/src/cricket/scoring.js). The local demo tracks both batting cards, plays both innings and verifies replay in memory. The deployed build covers the connection check only.
@@ -31,7 +31,7 @@ The timeline shows up to 80 deliveries from the current match. Choose **Boundari
 
 `npm test` runs Vitest. `npm run build` builds the React client and Worker. `npm run check` runs the tests first and starts the build only if they pass.
 
-The local Lesson 16.1 revision passed **342 tests** and both builds using Node.js 24.
+The local Lesson 17 revision passed **347 tests** and both builds using Node.js 24.
 
 | Test suite | Passed | What it checks |
 |---|---:|---|
@@ -39,6 +39,7 @@ The local Lesson 16.1 revision passed **342 tests** and both builds using Node.j
 | [Chat](tests/chat.test.js) | 30 | Moderation fixtures, authorization, input limits, concurrent posting, recovery, retention and simulated hosted failures |
 | [Predictions](tests/predictions.test.js) | 6 | Exact and adjacent scoring, boundaries and migration |
 | [Accounts](tests/accounts.test.js) | 6 | Registration, login, token verification, role enforcement, session expiry, logout and throttling |
+| [Recovery](tests/recovery.test.js) | 5 | Offline start, resume cursor, stale callbacks, invalid responses and retry |
 | [Feed](tests/feed.test.js) | 3 | Out-of-order arrivals, duplicates and failed application |
 | [Persistence](tests/persistence.test.js) | 24 | Real SQLite with simulated alarms, HTTP reads, cursor validation, rollback, cycle changes, restart, delayed AI and Ask limits |
 | [Batting](tests/batting.test.js) | 27 | Player identity, scoring, strike changes, dismissals, tied leaders and replay |
@@ -132,8 +133,22 @@ Expected output is `{ score: '9/0', overs: '1.0', runRate: '9.00' }`. The assert
 | M3 | WebSocket delivery | Local 50-client and reconnect checks passed | 50 clients receive every live ball within one second, ordered reconnect |
 | M4 | Predictions and leaderboard | Verified locally | One pick per fan and over, lock on start, settle once |
 | M5 | Chat | Verified locally | Live messages, 5 per 10 seconds, abusive text blocked with 422 |
-| M6 | AI commentary and Ask | Implemented locally with fallback and simulated AI | Real Workers AI and public tests pending |
-| M7 | Mobile and accessibility | Partial | Width checks and keyboard Ask passed. Complete focus, assistive technology and failure-state review |
+| M6 | AI commentary and Ask | Hosted check passed in local development | Developer verified Workers AI for Ask, chat and commentary. Public verification pending |
+| M7 | Mobile and accessibility | Local browser checks passed | Keyboard, responsive widths, offline recovery and automated accessibility checks. Manual screen-reader and device review pending |
+
+## Lesson 17 · Using the match centre
+
+The compact score and six section links stay visible in portrait view. **Score** shows the match, **Balls** filters the timeline, **Card** shows batting figures and **Picks** includes the leaderboard. **Ask** and **Chat** keep separate inputs. Each sign-in prompt opens the same account dialog.
+
+### Local acceptance checks
+
+1. Run `npm run dev`. Check the match at phone and desktop widths. The page should fit without horizontal scrolling. Confirm the score remains readable and each shortcut takes focus to its section.
+2. Use Tab to reach **Skip to match** and press Enter. From an account prompt, use Tab and Shift+Tab inside the dialog, then Escape to return. Try the timeline filters with the keyboard. A filter with no results should explain why it is empty.
+3. Sign in as a fan. Type an unsent message and question, then enable Offline in browser network tools. The last score should stay visible. Picks and sending should be disabled. Restore the network and wait for Live. Check both drafts and compare the event number with a second window. Drafts live only in the open page.
+4. Block the match listing request on initial load and unblock it before selecting **Retry now**. Separately fail the leaderboard and Ask requests. Use **Retry standings** or **Retry question** after restoring access. Check history before resending any unconfirmed chat message or pick.
+5. Enable reduced motion and verify the loading placeholder is still. With a screen reader, check the match status, table column names, striker, dialog name, chat and answer announcements. Record results on a real device before submission.
+
+Local Chromium checks covered 320, 375, 390, 430, 768, 801, 960, 1024 and 1280 CSS pixels. Automated axe-core scans covered selected guest, signed-in, loading, dialog and error states. These checks do not establish full WCAG conformance.
 
 ## Lesson 16 · Commentary and Ask the match
 
@@ -244,14 +259,14 @@ Review the account and dry-run output. Before public account testing, set separa
 | 23 Dec · ChatGPT / Codex | Generate synthetic deliveries and verify replay | Sample a single weighted outcome per event and capture innings and over before scoring. | Used the offline fixture mix. Developer review pending. | 24 generator tests, deterministic and random demos, and the full local check passed. Live scheduling remains pending. |
 | 23 Dec · ChatGPT / Codex | Track batter identity and strike changes | Record the pre-delivery pair, then update batting figures and rotate ends. | Fixed two fictional XIs and documented the simplified dismissal rules. Developer review pending. | 27 batting tests and the full local check passed. The CLI verifies both cards on replay. No live persistence yet. |
 | 23 Dec · ChatGPT / Codex | Persist the demo and recover after disconnection | One named coordinator, transactional event and alarm, snapshot plus ordered history | Developer review pending. Added a restart test and an HTTP replay check. | 13 new tests and both builds passed locally. Wrangler dry run detected MATCHES. Local preview resumed after a restart with a timing gap. Public behaviour remains unverified. |
-
 | 23 Dec · ChatGPT / Codex | Connect the demo scoreboard and exercise 50 viewers | Commit before broadcast, replay from the last applied sequence and buffer gaps | Developer review pending. Browser rendering unverified. | 246 tests and both builds passed. Local maximum 23 ms across 150 live receipts. Recovery matched SQLite. |
 | 23 Dec · ChatGPT / Codex | Build scoreboard, timeline, accounts and admin simulation | Reuse the match engine, isolate account storage and verify roles on the server | Developer review pending. The manual action produces one server-generated event. | 255 tests, both builds and Wrangler dry run passed. Chromium exercised reconnect, filters, signup, session restore, logout and admin simulation. Local 50-viewer maximum 24 ms over 150 live receipts. |
 | 23 Dec · ChatGPT / Codex | Add fan predictions and live standings | Store unique picks and settle with delivery writes | Scoring and partial-over policy await developer confirmation. | 258 tests passed. Chromium verified fan submission, live leaderboard and reload. Public deployment pending. |
 | 24 Dec · ChatGPT / Codex | Correct prediction scoring | Recalculate settled picks from saved runs and count exact hits separately | User clarified the 10/3 rule. Adjacent includes either direction. | Tests cover all bucket combinations, boundaries and restart. |
 | 24 Dec · ChatGPT / Codex | Implement fan chat and moderation | Independent chat object, rolling limit, local classifier and optional hosted check | Developer review pending. Public history is capped at 50. | Two Chromium sessions verified live delivery while paused, rejection, reconnect and reload. The first post-resume score check timed out. Repeat passed after observing the advancing sequence, max 45 ms for 150 live receipts. |
 | 24 Dec · ChatGPT / Codex | Integrate Workers AI for commentary, Ask and moderation | Validate generated lines, classify questions and derive facts from SQLite-backed state | Tightened whole-question matching after detecting a risk of answering historical questions with current scores. Developer review pending. | Vitest, local browser, socket replay and dry run checked. Provider behaviour simulated. Live accuracy and production performance remain open. |
-| 25 Dec · ChatGPT / Codex | Investigate both hosted Ask fallbacks | Clarify label examples and validate exact aliases. Expose safe fallback categories. | Preserve the strict hosted assertion and server lookup. | Developer observed hosted chat and commentary labels. Real Ask retest pending. |
+| 25 Dec · ChatGPT / Codex | Investigate both hosted Ask fallbacks | Clarify label examples and validate exact aliases. Expose safe fallback categories. | Preserve the strict hosted assertion and server lookup. | Developer observed hosted chat and commentary labels. Developer reran the hosted check successfully for both Ask questions, moderation and all three lines. |
+| 25 Dec · ChatGPT / Codex | Improve phone layout, keyboard access and recovery | Add section links, context-specific retries, connection status and in-memory draft retention | Keep the confirmed cursor through outages and avoid automatic resubmission. Developer review pending. | 347 tests, both builds, local Chromium, axe-core and 50-viewer replay checks passed. Public verification and human screen-reader review pending. |
 
 ## Reproduce the 50-viewer check
 
@@ -261,6 +276,6 @@ All 50 viewers first receive three measured live events each. One disconnects fo
 
 ## Known limitations
 
-- Public match deployment, account and chat verification, and real Workers AI checks remain pending.
+- Public match deployment and production verification of accounts, chat and Workers AI remain pending.
 - Public latency, sustained traffic, password hashing CPU cost and free-tier capacity need deployment tests. The snapshot covers a maximum of 80 recent deliveries. Older balls are available via HTTP history.
 - Confirm over numbering and partial-over settlement against the competition brief before submission.

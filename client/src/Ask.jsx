@@ -2,14 +2,14 @@ import { useState } from "react";
 
 const prompts = ["Who is the top scorer?", "What is the run rate?", "How many extras?"];
 
-export default function Ask({ session }) {
+export default function Ask({ session, offline, signIn }) {
   const [question, setQuestion] = useState("");
   const [result, setResult] = useState(null);
   const [busy, setBusy] = useState(false);
 
   async function ask(input) {
     const text = input.trim();
-    if (!text || busy) return;
+    if (!text || busy || offline) return;
     setQuestion(text);
     setBusy(true);
     setResult(null);
@@ -21,24 +21,25 @@ export default function Ask({ session }) {
       });
       const data = await res.json();
       setResult(res.ok ? { ...data, question: text } : { error: data.error || "Please try again." });
-    } catch { setResult({ error: "Unable to reach the match. Please try again." }); }
+    } catch { setResult({ error: "Unable to reach the match. Please try again.", retry: text }); }
     finally { setBusy(false); }
   }
 
-  return <section className="panel card ask" aria-labelledby="ask-title">
+  return <section id="ask" tabIndex={-1} className="panel card ask" aria-labelledby="ask-title">
     <h2 id="ask-title">Ask the match</h2>
     <p className="note">Ask about the score, batters, target or last delivery. Answers use recorded play.</p>
-    {!session ? <p>Sign in to ask a question.</p> : <>
+    {!session ? <button className="prompt" onClick={signIn}>Sign in to ask a question</button> : <>
       <div className="suggestions">
-        {prompts.map(prompt => <button key={prompt} type="button" disabled={busy}
+        {prompts.map(prompt => <button key={prompt} type="button" disabled={offline || busy}
           onClick={() => ask(prompt)}>{prompt}</button>)}
       </div>
       <form className="row" onSubmit={event => { event.preventDefault(); ask(question); }}>
         <input aria-label="Match question" placeholder="Who is on strike?" maxLength={240}
           value={question} onChange={event => setQuestion(event.target.value)} readOnly={busy} required />
-        <button className="primary" disabled={busy || !question.trim()}>Ask</button>
+        <button className="primary" disabled={offline || busy || !question.trim()}>Ask</button>
       </form>
       <div role="status" aria-live="polite">
+        {offline && <p>Offline. Your question will stay here until you send it.</p>}
         {busy && <p>Checking the scorebook…</p>}
         {result?.error && <p className="chat-warning">{result.error}</p>}
         {result?.answer && <div className="answer">
@@ -49,6 +50,8 @@ export default function Ask({ session }) {
               result.mode === "refused" ? "Unsupported" : "Scorebook"}</small>
         </div>}
       </div>
+      {result?.retry === question.trim() && !offline &&
+        <button className="retry" onClick={() => ask(question)}>Retry question</button>}
     </>}
   </section>;
 }

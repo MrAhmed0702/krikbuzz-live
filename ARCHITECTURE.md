@@ -2,13 +2,13 @@
 
 [Setup and feature status](README.md) · [Scoring engine](server/src/cricket/scoring.js) · [Scoring tests](tests/scoring.test.js)
 
-## Implementation status · 24 December 2026
+## Implementation status · 25 December 2026
 
 | Component | Current behaviour |
 |---|---|
 | React and Cloudflare Worker | Deployed on 22 December. The page checks `GET /api/health` and supports retries. |
 | Scoring engine | Used by both the local match coordinator and the CLI. |
-| AI feasibility benchmark | A standalone runner evaluates synthetic cases. The hosted app uses the AI binding for chat review, commentary and Ask. Live model verification is pending. |
+| AI feasibility benchmark | A standalone runner evaluates synthetic cases. The hosted app uses the AI binding for chat review, commentary and Ask. The developer verified the hosted check locally. Public deployment checks are pending. |
 | Match services | Local Durable Object alarms drive SQLite writes and two HTTP read routes. The local scoreboard also consumes a read-only WebSocket feed. Predictions and fan chat also run locally. Public verification is pending. |
 
 ## Local match and account flow
@@ -244,7 +244,13 @@ The [client](client/src/feed.js) handles duplicates and gaps before passing a de
 
 The server verifies bearer credentials and roles for simulation. The demo admin may control synthetic matches only. Keep service credentials separate from demo logins. Enforce chat limits per fan and authorize requests before spending AI quota.
 
-The React match screen shows live scores, batting cards and recent deliveries. Predictions and standings run locally. Chat is available. Signed-in users can ask about recorded play. Show loading, empty, stale, reconnecting and error states. Preserve keyboard focus and avoid announcing every feed update to screen readers.
+### Mobile navigation and failure recovery
+
+The document order follows the phone layout. A two-column grid starts at 801 CSS pixels. Native links target focusable sections so keyboard users can skip long lists. On short screens the toolbar scrolls away to free space. Status messages announce connection changes and form results. The score has a text equivalent and the ball list stays outside live regions so replay does not announce every delivery.
+
+The feed retains the last contiguous match and event cursor in memory when a connection closes. Offline events cancel the current attempt, timers and socket. Going online or choosing Retry starts a new attempt. Each attempt owns an abort signal, so superseded callbacks cannot overwrite newer state. Without a usable snapshot the client requests one first. Otherwise it resumes the original sequence, applies missed events, and enables predictions only after the ready frame and a usable standings response.
+
+The last score stays visible during a disconnect. Chat and Ask retain drafts while the page stays mounted. A reconnect never repeats a submission. A timeout after a write can mean the server accepted it, so the UI directs the fan to check history. A cold offline launch and durable draft storage are outside this revision. A paused simulator can trigger the existing 15-second quiet-feed reconnect.
 
 ### Fan chat
 
@@ -273,7 +279,7 @@ The Worker checks fan identity before reading up to 4096 bytes of JSON. The room
 
 ### Workers AI and grounded answers
 
-The [provider adapter](server/src/workers-ai.js) uses the server-side AI binding for IBM Granite 4.0 H Micro. The Vite plugin supplies the binding during hosted development and production builds. Inference has a 4.5-second application deadline. Timing out stops waiting locally and may still consume provider quota. No API key is delivered to React.
+The [provider adapter](server/src/workers-ai.js) uses the server-side AI binding for IBM Granite 4.0 H Micro. The Vite plugin supplies the binding during hosted development and production builds. Commentary and moderation have a 4.5-second application deadline. Ask allows 6.5 seconds. Timing out stops waiting locally and may still consume provider quota. No API key is delivered to React.
 
 **Commentary.** SQLite commits the delivery, pick settlement and next alarm before any broadcast. A delivery already has a factual scorebook line or a previously validated generation. The coordinator broadcasts immediately. On a cache miss, background work asks the model for one permitted sentence for that delivery. Only a matching sentence is accepted. This limits variety but rules out invented distances, players, runs and context. The commentary table maps the exact input facts (striker ID, type, bat runs, extras and wicket flag) to a verified line. The current generator has 11 outcomes and 22 batters, so the cache can hold at most 242 different keys. Matching concurrent deliveries share one request. Failure leaves the factual line visible and pauses new attempts for 30 seconds. The next matching delivery can trigger a retry.
 

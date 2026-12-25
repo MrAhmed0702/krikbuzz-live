@@ -1,7 +1,7 @@
 import Ask from "./Ask.jsx";
 import Chat from "./Chat.jsx";
 import Picks from "./Picks.jsx";
-import { useEffect, useState } from "react";
+import { useEffect, useState, useRef } from "react";
 import { watchDemo } from "./feed.js";
 import { getScoreboard } from "../../server/src/cricket/scoring.js";
 import { getMatchResult, getTarget } from "../../server/src/cricket/match.js";
@@ -21,20 +21,22 @@ function outcome(ball) {
 
 function Chip({ ball }) {
   const [label, title, style] = outcome(ball);
-  return <span className={"chip " + style} title={title} aria-label={title}>{label}</span>;
+  return <span className={"chip " + style} role="img" title={title} aria-label={title}>{label}</span>;
 }
 
 function Score({ match, recent }) {
   const board = getScoreboard(match.score);
   const target = getTarget(match);
   const remaining = match.oversPerInnings * 6 - match.score.legalBalls;
-  const last = recent.at(-1);
-  const over = recent.filter(b => b.innings === last.innings && b.over === last.over);
-  return <section className="score panel" aria-label="Live score">
+  const latest = recent.at(-1);
+  const last = latest?.innings === (target ? 2 : 1) ? latest : null;
+  const over = !last ? [] : recent.filter(b => b.innings === last.innings && b.over === last.over);
+  return <section className="score panel" aria-label="Match score" tabIndex={-1} id="score">
     <div className="art">
       <p className="label">{target ? "2nd innings" : "1st innings"} · {match.oversPerInnings} overs</p>
       <h2>{match.batting.teamName}</h2>
-      <div className="total"><strong>{board.score}</strong><span>{board.overs} ov</span></div>
+      <p className="sr-only">{match.score.totalRuns} runs for {match.score.wickets} wickets after {match.score.legalBalls} legal balls</p>
+      <div className="total" aria-hidden="true"><strong>{board.score}</strong><span>{board.overs} ov</span></div>
     </div>
     <div className="strip">
       <div><span>Run rate</span><b>{board.runRate}</b></div>
@@ -52,13 +54,15 @@ function Score({ match, recent }) {
   </section>;
 }
 
+const columns = [["Batter","Batter"],["R","Runs"],["B","Balls faced"],["4s","Fours"],["6s","Sixes"],["SR","Strike rate"]];
+
 function Batting({ card, score }) {
   return <section className="panel card">
     <div className="row"><h2>{card.teamName}</h2><b>{getScoreboard(score).score}</b></div>
     <table aria-label={card.teamName + " batting"}>
-      <thead><tr>{["Batter","R","B","4s","6s","SR"].map(key => <th key={key}>{key}</th>)}</tr></thead>
+      <thead><tr>{columns.map(([key,name]) => <th scope="col" key={key} aria-label={name}>{key}</th>)}</tr></thead>
       <tbody>{card.batters.map((b,i) => <tr key={b.id}>
-        <th scope="row">{b.name}{card.strikerIndex === i ? " *" : b.isOut ? " (out)" : ""}</th>
+        <th scope="row">{b.name}{card.strikerIndex === i ? <><span aria-hidden="true"> *</span><span className="sr-only"> on strike</span></> : b.isOut ? " (out)" : ""}</th>
         <td>{b.runs}</td><td>{b.ballsFaced}</td><td>{b.fours}</td><td>{b.sixes}</td>
         <td>{b.ballsFaced ? (100 * b.runs / b.ballsFaced).toFixed(1) : "—"}</td>
       </tr>)}</tbody>
@@ -70,13 +74,14 @@ function Batting({ card, score }) {
 function Timeline({ recent, match }) {
   const [filter, setFilter] = useState("All");
   const shown = recent.filter(ball => filter === "All" || (filter === "Wickets" ? ball.isWicket : ball.batterRuns >= 4));
-  return <section className="panel timeline">
+  return <section className="panel timeline" id="balls" tabIndex={-1} aria-label="Ball by ball">
     <div className="row"><h2>Ball by ball</h2><span className="label">Latest first</span></div>
-    <div className="filters">
+    <div className="filters" role="group" aria-label="Filter deliveries">
       {["All","Boundaries","Wickets"].map(label => <button key={label} aria-pressed={filter === label}
         onClick={() => setFilter(label)}>{label}</button>)}
     </div>
-    <ol tabIndex={0} aria-label="Latest 80 deliveries in this match">
+    {!shown.length && <p className="empty" role="status">{!recent.length ? "Waiting for the first delivery." : "No " + filter.toLowerCase() + " in the last " + recent.length + " deliveries."}</p>}
+    {shown.length > 0 && <ol tabIndex={0} aria-label="Latest 80 deliveries in this match">
       {shown.toReversed().map(ball => {
         const card = ball.teamId === match.batting.teamId ? match.batting : match.firstInningsBatting;
         const batter = card?.batters.find(b => b.id === ball.strikerId);
@@ -91,38 +96,93 @@ function Timeline({ recent, match }) {
           <b>{board.score}</b>
         </li>;
       })}
-      {!shown.length && <li>No {filter === "All" ? "deliveries" : filter.toLowerCase()} yet.</li>}
-    </ol>
+    </ol>}
     <p className="note">Up to 80 recent deliveries · Overs shown after each ball</p>
   </section>;
+}
+
+// Native fragment links also work with keyboard, history and zoom.
+const sections = [
+  ["score", "Score", "M3 18V9m6 9V4m6 14v-6m6 6V7"],
+  ["balls", "Balls", "M9 6h12M9 12h12M9 18h12M3 6h1m-1 6h1m-1 6h1"],
+  ["card", "Card", "M3 4h18v16H3zM3 10h18M3 15h18M11 10v10"],
+  ["picks", "Picks", "M7 4h10v5a5 5 0 0 1-10 0zM7 6H3q0 6 5 6m9-6h4q0 6-5 6m-4 2v6m-4 0h8"],
+  ["ask", "Ask", "m10 4 2.5 6L19 12l-6.5 2.5L10 21l-2.5-6.5L2 12l5.5-2zM19 2v5m-2.5-2.5h5"],
+  ["chat", "Chat", "M3 4h18v13H9l-6 4zM8 9h8m-8 4h4"],
+];
+
+function Shortcuts() {
+  const [active, setActive] = useState(location.hash || "#score");
+  useEffect(() => {
+    const sync = () => setActive(location.hash || "#score");
+    window.addEventListener("hashchange", sync);
+    if (sections.some(([id]) => "#" + id === location.hash)) {
+      document.getElementById(location.hash.slice(1))?.scrollIntoView();
+    }
+    return () => window.removeEventListener("hashchange", sync);
+  }, []);
+  return <nav aria-label="Match sections">{sections.map(([id,label,path]) =>
+    <a key={id} href={"#" + id} aria-current={active === "#" + id ? "location" : undefined}>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d={path} /></svg>{label}
+    </a>)}</nav>;
 }
 
 export default function App() {
   const [session, setSession] = useState(null);
   const [status, setStatus] = useState("Connecting");
   const [view, setView] = useState(null);
-  useEffect(() => watchDemo(setView, setStatus), []);
+  const dialog = useRef(null);
+  const signIn = () => dialog.current.showModal();
+  const watcher = useRef(null);
+  useEffect(() => {
+    watcher.current = watchDemo(setView, setStatus);
+    return () => watcher.current.stop();
+  }, []);
   const match = view?.match;
+  const board = match && getScoreboard(match.score);
+  const offline = status === "Offline";
+  const trouble = offline || status === "Reconnecting";
+  const live = status === "Live";
   return <>
-    <header><nav className="row"><h1>Krikbuzz <em>Live</em></h1><Account session={session} setSession={setSession} /></nav></header>
-    <main>
-      <div className="row meta">
-        <span className="label">Demo match {match?.cycle} {match && "· #" + match.score.lastSeq}</span>
-        <span role="status" className={status === "Live" ? "live" : "waiting"}>{status}</span>
+    <a href="#main" className="skip">Skip to match</a>
+    <header><div className="row masthead">
+      <h1>Krikbuzz <em>Live</em></h1>
+      <Account dialog={dialog} session={session} setSession={setSession} />
+    </div></header>
+    <div className="dock">
+      <div className="toolbar">
+        <div className="row meta">
+          <span className="label">{match ? "Demo " + match.cycle + " · #" + match.score.lastSeq : "Demo match"}</span>
+          {board && <strong>{board.score} <small>{board.overs} ov</small></strong>}
+          <span role="status" className={live ? "live" : "waiting"}>{status}</span>
+        </div>
+        {match && <Shortcuts />}
       </div>
+    </div>
+    <main id="main" tabIndex={-1}>
+      {trouble && <div className="notice row">
+        <p role="status">{offline ? "You’re offline. " : "Match connection lost. "}
+          {match && "Showing the last saved score. Picks are paused. "}
+          {offline ? "We’ll reconnect when you’re back online." : "Retrying automatically."}</p>
+        {!offline && <button onClick={() => watcher.current.reconnect()}>Retry now</button>}
+      </div>}
       {match ? <div className="layout">
         <div className="stack">
           <Score {...view} />
-          <Ask key={session?.user.id ?? "guest"} session={session} />
-          <Picks key={match.cycle + (session?.user.id ?? "guest")} {...view} session={session} status={status} />
-          <Batting card={match.batting} score={match.score} />
-          {match.firstInningsBatting && <Batting card={match.firstInningsBatting} score={match.firstInningsScore} />}
+          <Timeline {...view} />
+          <section className="stack" id="card" tabIndex={-1} aria-label="Batting scorecard">
+            <Batting card={match.batting} score={match.score} />
+            {match.firstInningsBatting && <Batting card={match.firstInningsBatting} score={match.firstInningsScore} />}
+          </section>
         </div>
         <div className="stack">
-          <Timeline {...view} />
-          <Chat session={session} />
+          <Picks signIn={signIn} key={match.cycle + (session?.user.id ?? "guest")} {...view} session={session} status={status} />
+          <Ask signIn={signIn} key={session?.user.id ?? "guest"} session={session} offline={offline} />
+          <Chat signIn={signIn} session={session} offline={offline} />
         </div>
-      </div> : <p>{status === "Reconnecting" ? "Match unavailable. Retrying automatically…" : "Loading the scoreboard…"}</p>}
+      </div> : !trouble && <div className="panel loading" role="status">
+        <h2>Loading the scoreboard…</h2><div aria-hidden="true" />
+      </div>}
     </main>
   </>;
 }

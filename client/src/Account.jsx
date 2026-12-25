@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 
 async function request(path, token, body) {
   const response = await fetch(path, {
@@ -15,8 +15,7 @@ async function request(path, token, body) {
   return data;
 }
 
-export default function Account({ session, setSession }) {
-  const dialog = useRef(null);
+export default function Account({ session, setSession, dialog }) {
   const [signup, setSignup] = useState(false);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
@@ -77,7 +76,11 @@ export default function Account({ session, setSession }) {
       setMessage("");
       dialog.current.showModal();
     }}>{session ? (session.user.role === "admin" ? "Admin controls" : "My account") : "Sign in"}</button>
-    <dialog ref={dialog} aria-labelledby="dialog-title" onClose={() => dialog.current.querySelector("form")?.reset()}>
+    <dialog ref={dialog} aria-labelledby="dialog-title" onClose={() => {
+      dialog.current.querySelector("form")?.reset();
+      setMessage("");
+      setSignup(false);
+    }}>
       <div className="row">
         <h2 id="dialog-title">{session ? "My account" : signup ? "Create fan account" : "Sign in"}</h2>
         <button aria-label="Close" disabled={busy} onClick={() => dialog.current.close()}>×</button>
