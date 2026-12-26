@@ -1,3 +1,4 @@
+import { recapFacts, scorebookRecap, summarize } from "./recap.js";
 import { Commentary } from "./commentary.js";
 import { answerQuestion } from "./ask.js";
 import { Predictions } from "./predictions.js";
@@ -24,6 +25,7 @@ export class MatchCoordinator {
     this.sql.exec("CREATE TABLE IF NOT EXISTS asks (fan TEXT, at INTEGER)");
     this.sql.exec("CREATE INDEX IF NOT EXISTS asks_by_time ON asks(at)");
     this.sql.exec("CREATE INDEX IF NOT EXISTS asks_by_fan ON asks(fan)");
+    this.sql.exec("CREATE TABLE IF NOT EXISTS recaps (innings INTEGER PRIMARY KEY, seq INTEGER, body TEXT)");
     this.picks = new Predictions(this.sql);
     this.sql.exec(`CREATE TABLE IF NOT EXISTS deliveries (
       seq INTEGER PRIMARY KEY,
@@ -65,6 +67,9 @@ export class MatchCoordinator {
 
   async fetch(request) {
     const path = new URL(request.url).pathname;
+    if (path === "/api/matches/demo/recaps" && request.method === "GET") {
+      return Response.json({ recaps: this.recaps() }, { headers });
+    }
     if (path === "/api/matches/demo/ask" && request.method === "POST") {
       const { id, question } = await request.json();
       const now = Date.now();
@@ -118,13 +123,25 @@ export class MatchCoordinator {
     }
 
     const since = Number(url.searchParams.get("since"));
-    if (url.pathname === "/ws") return this.subscribe(since, lastSeq, enhanced);
+    if (url.pathname === "/ws") return this.subscribe(since, lastSeq, enhanced, url.searchParams.get("recaps") === "1");
     return historyResponse(this.sql, since, lastSeq, enhanced ? this.commentary : null);
   }
 
-  subscribe(since, through, enhanced) {
+  // Keep one finished innings per side so the final recap survives the loop.
+  recaps() {
+    return this.sql.exec("SELECT body FROM recaps ORDER BY seq DESC").toArray()
+      .map(row => JSON.parse(row.body));
+  }
+
+  publishRecaps() {
+    this.broadcast(JSON.stringify({ type: "recaps", recaps: this.recaps() }), "recaps");
+  }
+
+  subscribe(since, through, enhanced, includeRecaps) {
     const [client, server] = Object.values(new WebSocketPair());
-    this.ctx.acceptWebSocket(server, enhanced ? ["commentary"] : []);
+    const tags = enhanced ? ["commentary"] : [];
+    if (includeRecaps) tags.push("recaps");
+    this.ctx.acceptWebSocket(server, tags);
     const response = new Response(null, { status: 101, webSocket: client });
 
     // There is no await between registration, SQLite replay and the ready frame.
@@ -156,6 +173,7 @@ export class MatchCoordinator {
           });
         server.send(JSON.stringify({ type: "commentary", updates }));
       }
+      if (includeRecaps) server.send(JSON.stringify({ type: "recaps", recaps: this.recaps() }));
       server.send(JSON.stringify({ type: "ready", through }));
     }
     return response;
@@ -163,6 +181,11 @@ export class MatchCoordinator {
 
   webSocketMessage(socket) {
     socket.close(1008, "Read-only match feed");
+  }
+
+  // Complete the peer-initiated close handshake before a viewer rejoins.
+  webSocketClose(socket) {
+    socket.close(1000, "Closed");
   }
 
   webSocketError(socket) {
@@ -216,6 +239,7 @@ export class MatchCoordinator {
     const event = { type: "ball", ...ball, timestamp: now, score };
 
     Object.assign(event, this.commentary.describe(event));
+    const facts = before.phase !== next.phase ? recapFacts(next, ball.innings) : null;
     let payload;
     await this.storage.transaction(async () => {
       event.leaderboard = this.picks.settle(event, next, cycleStart);
@@ -225,6 +249,10 @@ export class MatchCoordinator {
         "INSERT INTO deliveries (seq, cycle_start, due_at, event) VALUES (?, ?, ?, ?)",
         ball.seq, cycleStart, dueAt, payload,
       );
+      if (facts) {
+        this.sql.exec("INSERT OR REPLACE INTO recaps VALUES(?,?,?)",
+          facts.innings, facts.seq, JSON.stringify(scorebookRecap(facts)));
+      }
       if (!this.paused) await this.storage.setAlarm(dueAt);
     });
 
@@ -234,6 +262,15 @@ export class MatchCoordinator {
     this.cycleStart = cycleStart;
     this.dueAt = dueAt;
     this.broadcast(payload);
+    if (facts) {
+      this.publishRecaps();
+      if (this.ai) this.ctx.waitUntil(summarize(facts, this.ai).then(recap => {
+        // A late result cannot replace a newer innings from a different match.
+        const [saved] = this.sql.exec("UPDATE recaps SET body=? WHERE innings=? AND seq=? RETURNING seq",
+          JSON.stringify(recap), facts.innings, facts.seq);
+        if (saved) this.publishRecaps();
+      }).catch(() => { /* Keep the committed scorebook version. */ }));
+    }
     // Queue inference only after the score is committed and broadcast.
     if (this.ai && event.commentarySource !== "workers-ai") {
       this.ctx.waitUntil(this.commentary.generate(event).then(line => {

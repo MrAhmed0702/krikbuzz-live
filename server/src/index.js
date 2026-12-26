@@ -87,10 +87,11 @@ export default {
     }
 
     const health = pathname === "/api/health";
+    const recaps = pathname === "/api/matches/demo/recaps";
     const history = pathname === "/api/matches/demo/balls";
 
     const socket = pathname === "/ws";
-    if (!socket && !health && !history && pathname !== "/api/matches") {
+    if (!recaps && !socket && !health && !history && pathname !== "/api/matches") {
       return Response.json({ error: "Not found" }, { status: 404 });
     }
 

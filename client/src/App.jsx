@@ -1,3 +1,5 @@
+import Recaps from "./Recaps.jsx";
+import { readCard, saveCard } from "./offline.js";
 import Ask from "./Ask.jsx";
 import Chat from "./Chat.jsx";
 import Picks from "./Picks.jsx";
@@ -24,7 +26,7 @@ function Chip({ ball }) {
   return <span className={"chip " + style} role="img" title={title} aria-label={title}>{label}</span>;
 }
 
-function Score({ match, recent }) {
+function Score({ match, recent = [], saved = false }) {
   const board = getScoreboard(match.score);
   const target = getTarget(match);
   const remaining = match.oversPerInnings * 6 - match.score.legalBalls;
@@ -47,10 +49,10 @@ function Score({ match, recent }) {
     <p className="chase">{results[getMatchResult(match)] ?? (target
       ? "Mumbai need " + (target - match.score.totalRuns) + " from " + remaining + " balls"
       : "Mumbai Strikers will bat second")}</p>
-    <div className="over">
+    {!saved && <div className="over">
       <span className="label">{last ? "Over " + last.over + " · Inn " + last.innings : "First ball due"}</span>
       {over.map(ball => <Chip key={ball.seq} ball={ball} />)}
-    </div>
+    </div>}
   </section>;
 }
 
@@ -127,15 +129,46 @@ function Shortcuts() {
     </a>)}</nav>;
 }
 
+function SavedScore({ saved }) {
+  if (!saved) return <p className="empty">No saved scorecard yet. Connect once to save a match on this device.</p>;
+  const { savedAt, match } = saved;
+  return <section className="stack saved" aria-label="Saved scorecard">
+    <div>
+      <h2>Saved scorecard</h2>
+      <p>Match {match.cycle} · Event #{match.score.lastSeq}</p>
+      <small>Saved {new Date(savedAt).toLocaleString()} · Read only</small>
+    </div>
+    <Score match={match} saved />
+    <Batting card={match.batting} score={match.score} />
+    {match.firstInningsBatting && <Batting card={match.firstInningsBatting} score={match.firstInningsScore} />}
+  </section>;
+}
+
+function OfflineStatus({ match }) {
+  const [available, setAvailable] = useState(false);
+  const [stored, setStored] = useState(false);
+  useEffect(() => {
+    if (!("serviceWorker" in navigator)) return;
+    let active = true;
+    navigator.serviceWorker.ready.then(() => { if (active) setAvailable(true); });
+    return () => { active = false; };
+  }, []);
+  useEffect(() => { setStored(saveCard(match)); }, [match]);
+  return <p className="offline-state">{!stored ? "Scorecard storage unavailable" :
+    available ? "✓ Scorecard available offline" : "Offline launch not ready"}</p>;
+}
+
 export default function App() {
   const [session, setSession] = useState(null);
   const [status, setStatus] = useState("Connecting");
+  const [saved] = useState(readCard);
+  const [recaps, setRecaps] = useState([]);
   const [view, setView] = useState(null);
   const dialog = useRef(null);
   const signIn = () => dialog.current.showModal();
   const watcher = useRef(null);
   useEffect(() => {
-    watcher.current = watchDemo(setView, setStatus);
+    watcher.current = watchDemo(setView, setStatus, setRecaps);
     return () => watcher.current.stop();
   }, []);
   const match = view?.match;
@@ -147,7 +180,7 @@ export default function App() {
     <a href="#main" className="skip">Skip to match</a>
     <header><div className="row masthead">
       <h1>Krikbuzz <em>Live</em></h1>
-      <Account dialog={dialog} session={session} setSession={setSession} />
+      {(match || !offline) && <Account dialog={dialog} session={session} setSession={setSession} />}
     </div></header>
     <div className="dock">
       <div className="toolbar">
@@ -166,11 +199,16 @@ export default function App() {
           {offline ? "We’ll reconnect when you’re back online." : "Retrying automatically."}</p>
         {!offline && <button onClick={() => watcher.current.reconnect()}>Retry now</button>}
       </div>}
+      {!match && trouble && <SavedScore saved={saved} />}
       {match ? <div className="layout">
         <div className="stack">
-          <Score {...view} />
+          <div>
+            <Score {...view} />
+            {import.meta.env.PROD && live && <OfflineStatus match={match} />}
+          </div>
           <Timeline {...view} />
           <section className="stack" id="card" tabIndex={-1} aria-label="Batting scorecard">
+            <Recaps recaps={recaps} />
             <Batting card={match.batting} score={match.score} />
             {match.firstInningsBatting && <Batting card={match.firstInningsBatting} score={match.firstInningsScore} />}
           </section>

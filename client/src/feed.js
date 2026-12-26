@@ -31,7 +31,7 @@ export function createFeed(snapshot) {
   };
 }
 
-export function watchDemo(onMatch, onStatus) {
+export function watchDemo(onMatch, onStatus, onRecaps = () => {}) {
   let controller;
   let feed, socket, timer, watchdog;
   let retries = 0;
@@ -60,7 +60,7 @@ export function watchDemo(onMatch, onStatus) {
       }
 
       onStatus("Catching up");
-      const url = new URL("/ws?matchId=demo&commentary=1&since=" + feed.current.score.lastSeq, location.href);
+      const url = new URL("/ws?matchId=demo&commentary=1&recaps=1&since=" + feed.current.score.lastSeq, location.href);
       url.protocol = location.protocol === "https:" ? "wss:" : "ws:";
       const ws = new WebSocket(url);
       socket = ws;
@@ -74,6 +74,10 @@ export function watchDemo(onMatch, onStatus) {
         armTimeout();
         try {
           const frame = JSON.parse(data);
+          if (frame.type === "recaps") {
+            onRecaps(frame.recaps);
+            return;
+          }
           if (frame.type === "ready") {
             if (frame.through !== feed.current.score.lastSeq || feed.hasGap) {
               ws.close(4001, "Incomplete replay");

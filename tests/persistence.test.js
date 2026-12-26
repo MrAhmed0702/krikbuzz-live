@@ -319,3 +319,68 @@ test("Ask quota survives restart, is per user and expires at 60 seconds", async 
   clock.mockReturnValue(61000);
   expect((await ask("a")).status).toBe(200);
 });
+
+test("recap commits once, survives a restart and rolls back with the closing ball", async () => {
+  await snapshot();
+  const read = async () => (await (await request("/demo/recaps")).json()).recaps;
+  for (let i=0; i<29; i++) await tick();
+  expect(await read()).toEqual([]);
+  vi.spyOn(storage, "setAlarm").mockRejectedValueOnce(new Error("alarm failed"));
+  await expect(tick()).rejects.toThrow("alarm failed");
+  expect(await read()).toEqual([]);
+  await coordinator.fetch(new Request("https://local/api/matches/demo/simulate", { method: "POST" }));
+  const rows = await read();
+  expect(rows).toHaveLength(1);
+  expect(rows[0]).toMatchObject({ innings:1, seq:30, cycle:1, mode:"scorebook" });
+  expect(rows[0].highlights).toHaveLength(3);
+  coordinator = new MatchCoordinator({ storage, getWebSockets: () => [] });
+  expect(await read()).toEqual(rows);
+  expect((await request("/demo/recaps", "POST")).status).toBe(405);
+});
+
+test("inference after broadcast can finish late without replacing the next match recap", async () => {
+  await snapshot();
+  for (let i=0; i<29; i++) await tick();
+  let resolve;
+  const AI = { run: async (_, input) => input.messages[0].content.startsWith("Edit a cricket")
+    ? new Promise(done => { resolve = done; }) : { response: "No runs added." } };
+  const work = [], frames = [];
+  coordinator = new MatchCoordinator({
+    storage, waitUntil: task => work.push(task),
+    getWebSockets: tag => [{ readyState:1, send: raw => frames.push([tag, JSON.parse(raw)]) }],
+  }, { AI });
+  await tick();
+  expect(frames[0][1].type).toBe("ball");
+  expect(frames[1][0]).toBe("recaps");
+  expect(frames[1][1].recaps[0].mode).toBe("scorebook");
+  const oldResult = resolve;
+  coordinator = new MatchCoordinator({ storage, getWebSockets: () => [] });
+  await tick(0.93);
+  for (let i=0; i<30; i++) await tick();
+  oldResult({ response:"3,2,1" });
+  await Promise.all(work);
+  expect(coordinator.recaps()).toMatchObject([
+    { cycle:2, innings:1, seq:61, mode:"scorebook" },
+    { cycle:1, innings:2, seq:31 },
+  ]);
+});
+
+test("verified summary replaces only the recap and is sent to opted-in viewers", async () => {
+  await snapshot();
+  for (let i=0; i<29; i++) await tick();
+  const frames = [], work = [];
+  const AI = { run: async (_, input) => input.messages[0].content.startsWith("Edit a cricket")
+    ? { response:"4,5,1" } : { response:"No runs added." } };
+  coordinator = new MatchCoordinator({
+    storage, waitUntil: task => work.push(task),
+    getWebSockets: tag => [{ readyState:1, send: raw => frames.push([tag, JSON.parse(raw)]) }],
+  }, { AI });
+  await tick();
+  await Promise.all(work);
+  const updates = frames.filter(([tag]) => tag === "recaps").map(([, frame]) => frame.recaps[0]);
+  expect(updates.map(r => r.mode)).toEqual(["scorebook", "workers-ai"]);
+  expect(updates[1].highlights).toEqual(["Wickets lost · 0", "Run rate · 0.00", "No runs off the bat"]);
+  expect(await history(29)).toEqual([frames[0][1]]);
+  coordinator = new MatchCoordinator({ storage, getWebSockets: () => [] });
+  expect(coordinator.recaps()).toEqual([updates[1]]);
+});

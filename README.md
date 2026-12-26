@@ -21,7 +21,7 @@ npm run check
 npm run dev
 ```
 
-Open the URL printed by Vite. Watch the event number advance. The score stays visible during reconnects. Stop the server with Ctrl+C. After a successful build, `npm run preview` starts a local preview.
+Open the URL printed by Vite. Watch the event number advance. The score stays visible during reconnects. Stop the server with Ctrl+C. After a successful build, `npm run preview:pwa` starts a local preview with the production client and local Worker. The regular `npm run preview` uses the build’s remote AI binding and may require Wrangler login.
 
 The public scoreboard uses local SQLite without a Cloudflare login. The account routes require a signing key. `npm run setup:local` generates an ignored `.dev.vars` with that key and an admin password hash. Save the printed email and password privately. The command never overwrites an existing file. If you already have one, generate a new file by running `node ../scripts/setup-local.mjs` from a new empty subfolder. Copy only the missing settings into your existing file, remove the temporary secrets file and restart Vite. Keep the admin email, salt and hash together. See [.env.example](.env.example).
 
@@ -31,17 +31,18 @@ The timeline shows up to 80 deliveries from the current match. Choose **Boundari
 
 `npm test` runs Vitest. `npm run build` builds the React client and Worker. `npm run check` runs the tests first and starts the build only if they pass.
 
-The local Lesson 17 revision passed **347 tests** and both builds using Node.js 24.
+The local Lesson 18 revision passed **365 tests** and both builds using Node.js 24.
 
 | Test suite | Passed | What it checks |
 |---|---:|---|
+| [Offline and recaps](tests/lesson18.test.js) | 15 | Public scorecard projection, storage failures, cache isolation, validated selections and short chases |
 | [Grounded AI](tests/lesson16.test.js) | 44 | Ask fixtures, commentary validation, cache reuse, malformed outputs, moderation and delayed responses with a model double |
 | [Chat](tests/chat.test.js) | 30 | Moderation fixtures, authorization, input limits, concurrent posting, recovery, retention and simulated hosted failures |
 | [Predictions](tests/predictions.test.js) | 6 | Exact and adjacent scoring, boundaries and migration |
 | [Accounts](tests/accounts.test.js) | 6 | Registration, login, token verification, role enforcement, session expiry, logout and throttling |
 | [Recovery](tests/recovery.test.js) | 5 | Offline start, resume cursor, stale callbacks, invalid responses and retry |
 | [Feed](tests/feed.test.js) | 3 | Out-of-order arrivals, duplicates and failed application |
-| [Persistence](tests/persistence.test.js) | 24 | Real SQLite with simulated alarms, HTTP reads, cursor validation, rollback, cycle changes, restart, delayed AI and Ask limits |
+| [Persistence](tests/persistence.test.js) | 27 | Real SQLite with simulated alarms, HTTP reads, cursor validation, rollback, cycle changes, restart, delayed AI, Ask limits and recap transactions |
 | [Batting](tests/batting.test.js) | 27 | Player identity, scoring, strike changes, dismissals, tied leaders and replay |
 | [Delivery generation](tests/generator.test.js) | 24 | Weighted outcomes, boundary values, event metadata and replay from a snapshot |
 | [Match lifecycle](tests/match.test.js) | 23 | Innings changes, chases, results, cycle restarts and replay |
@@ -135,6 +136,31 @@ Expected output is `{ score: '9/0', overs: '1.0', runRate: '9.00' }`. The assert
 | M5 | Chat | Verified locally | Live messages, 5 per 10 seconds, abusive text blocked with 422 |
 | M6 | AI commentary and Ask | Hosted check passed in local development | Developer verified Workers AI for Ask, chat and commentary. Public verification pending |
 | M7 | Mobile and accessibility | Local browser checks passed | Keyboard, responsive widths, offline recovery and automated accessibility checks. Manual screen-reader and device review pending |
+| Bonus | Innings summaries | Local and simulated model checks passed | Confirm fresh Workers AI selection on a completed innings |
+| Bonus | Offline scorecard | Verified locally in Chromium | Check installed app on a physical phone |
+| Bonus | Voice Ask | Simulated input, playback and denial recovery | Verify microphone and speech service on a supported device |
+
+
+## Lesson 18 · Offline scorecard, innings recaps and voice
+
+### Test the installable build
+
+Run `npm run check` then `npm run preview:pwa`. Use **http://localhost:4173/** on the same browser profile throughout. This previews the production client with the local Worker, local moderation and a separate database in `.wrangler/pwa`. Use the existing local setup for admin access. Create a test fan here if needed. The simulator must be running for new deliveries.
+
+1. Wait for **Scorecard available offline** under the score. The browser may offer Install or Add to Home Screen. Installation is optional.
+2. Wait for a few deliveries and note the event number. Use the browser network tools to go offline, then reload normally. Check the saved time, event, score, batting figures and target. In the second innings, both cards should appear. A first visit requires connectivity.
+3. Restore the network. A fresh snapshot replaces the read-only card and the socket resumes live updates. Try the installed app on a phone over HTTPS before submission. Localhost is for testing on the same device.
+4. After a build update, visit online, close all app tabs and reopen to activate the new worker. Clearing site data removes the saved card. A regular development server does not register the service worker.
+
+### Verify the next innings
+
+Under **Card**, each completed innings has a headline and three highlights. The scorebook version appears immediately. Workers AI selects and orders verified facts when available. The two most recently completed innings remain accessible with their own match identifiers across the demo loop. Existing history from before this upgrade is not backfilled.
+
+For a local check run `npm run check:recap -- http://localhost:4173` in another terminal. For real inference start `npm run dev:ai` on the usual development port, then run `npm run check:recap -- --hosted`. The script waits up to 150 seconds for a newly completed innings, checks the closing ball, and requires three distinct highlights. Hosted mode also requires the Workers AI label. For a different port, put the origin before `--hosted`. The simulator must be advancing. Monitor Cloudflare usage because hosted mode requests one additional selection per innings, even with no viewers.
+
+### Voice Ask
+
+Sign in and open **Ask**. Where supported, press **Voice input**, allow microphone access and say “Who is the top scorer?” Review or edit the transcript and press **Ask**. **Read answer** speaks the returned answer. Recognition and playback support vary independently. English (India) is requested. The browser may send audio or text to a speech service. The app sends only the submitted question to the existing Ask API. No recording is saved by the app. Typing remains available when speech is absent or denied.
 
 ## Lesson 17 · Using the match centre
 
@@ -221,6 +247,7 @@ The [Worker](server/src/index.js) implements health, match listing, ball history
 | `GET /api/matches/demo/chat` | Public `{messages}` ordered by message ID. |
 | `POST /api/matches/demo/chat` | Fan Bearer token and JSON `{text}`. Returns 201 with `{message}`, 422 for abuse or 429 for excess attempts. |
 | `/ws/chat?matchId=demo` | Read-only WebSocket. A history frame followed by chat frames. |
+| `GET /api/matches/demo/recaps` | Public `{recaps}` ordered newest first. Opt into live recap frames with `&recaps=1` on the match socket. |
 | `POST /api/matches/:id/ask` | Bearer token and JSON `{question}` (1–240 characters). Returns `{answer,mode,source}`. Unsupported questions return 200 and `mode: "refused"`. Ten requests per account per minute, then 429. |
 | `POST /api/matches/:id/simulate` | Admin Bearer token only. No body required. Generates and commits one delivery, returns `{ball}` and reschedules the next alarm. |
 
@@ -267,6 +294,7 @@ Review the account and dry-run output. Before public account testing, set separa
 | 24 Dec · ChatGPT / Codex | Integrate Workers AI for commentary, Ask and moderation | Validate generated lines, classify questions and derive facts from SQLite-backed state | Tightened whole-question matching after detecting a risk of answering historical questions with current scores. Developer review pending. | Vitest, local browser, socket replay and dry run checked. Provider behaviour simulated. Live accuracy and production performance remain open. |
 | 25 Dec · ChatGPT / Codex | Investigate both hosted Ask fallbacks | Clarify label examples and validate exact aliases. Expose safe fallback categories. | Preserve the strict hosted assertion and server lookup. | Developer observed hosted chat and commentary labels. Developer reran the hosted check successfully for both Ask questions, moderation and all three lines. |
 | 25 Dec · ChatGPT / Codex | Improve phone layout, keyboard access and recovery | Add section links, context-specific retries, connection status and in-memory draft retention | Keep the confirmed cursor through outages and avoid automatic resubmission. Developer review pending. | 347 tests, both builds, local Chromium, axe-core and 50-viewer replay checks passed. Public verification and human screen-reader review pending. |
+| 25 Dec · ChatGPT / Codex | Offline scorecard, innings recaps and optional speech | Cache the public shell, save only scorecard fields and let the model select three verified facts | Handled immediate microphone denial and acknowledged peer close frames after Wrangler stalled on reconnect. Developer review pending. | Local offline reload, new offline tab, recovery and recap replay passed. Model selection and speech were simulated. Verify real inference and device support separately. |
 
 ## Reproduce the 50-viewer check
 

@@ -250,7 +250,19 @@ The document order follows the phone layout. A two-column grid starts at 801 CSS
 
 The feed retains the last contiguous match and event cursor in memory when a connection closes. Offline events cancel the current attempt, timers and socket. Going online or choosing Retry starts a new attempt. Each attempt owns an abort signal, so superseded callbacks cannot overwrite newer state. Without a usable snapshot the client requests one first. Otherwise it resumes the original sequence, applies missed events, and enables predictions only after the ready frame and a usable standings response.
 
-The last score stays visible during a disconnect. Chat and Ask retain drafts while the page stays mounted. A reconnect never repeats a submission. A timeout after a write can mean the server accepted it, so the UI directs the fan to check history. A cold offline launch and durable draft storage are outside this revision. A paused simulator can trigger the existing 15-second quiet-feed reconnect.
+The last score stays visible during a disconnect. Chat and Ask retain drafts while the page stays mounted. A reconnect never repeats a submission. A timeout after a write can mean the server accepted it, so the UI directs the fan to check history. Offline launch is limited to the public scorecard. Drafts do not survive a reload. A paused simulator can trigger the existing 15-second quiet-feed reconnect.
+
+### Offline scorecard
+
+The build runs `scripts/build-sw.mjs` after Vite. It fingerprints the public HTML, bundles, manifest, icons and service worker code. The new worker installs its own versioned cache before activation. Old tabs can finish using the old version. Activation removes only obsolete Krikbuzz shell caches. The fetch handler serves allowlisted same-origin public GET requests. API calls, credentials in Authorization headers, writes and WebSocket traffic stay outside the cache.
+
+On live updates, the client projects one scorecard into local storage. It contains the cycle, phase, innings length, batting figures, scores and device save time. No events, leaderboard, messages or account state are copied. Storage denial or invalid data leaves live operation available. After a disconnected reload the saved data is display-only. A new HTTP snapshot starts online recovery. A tab that stays open retains its existing replay cursor.
+
+### Completed innings
+
+The final delivery transaction stores a deterministic three-line recap from the completed batting card. The first innings uses the preserved card and score, since the current score is already zero at the change of innings. After broadcasting the ball and recap, a background model request ranks candidate highlights. The adapter accepts exactly three distinct in-range indices. All displayed numbers and the result come from the scorebook. A failed call leaves the scorebook recap intact. This limits variety and adds at most one inference request per new innings, independent of audience size.
+
+The two-row SQLite table `recaps(innings PRIMARY KEY, seq, body)` replaces the previous entry for that side. A late update must match the same closing sequence. Reconnecting clients with `recaps=1` receive the current list before ready. These side messages never advance the ball cursor. Both hibernating socket handlers acknowledge peer closure explicitly so reconnecting clients can finish the close handshake. Older clients and the original replay log are unchanged.
 
 ### Fan chat
 

@@ -1,3 +1,4 @@
+import Voice from "./Voice.jsx";
 import { useState } from "react";
 
 const prompts = ["Who is the top scorer?", "What is the run rate?", "How many extras?"];
@@ -38,6 +39,7 @@ export default function Ask({ session, offline, signIn }) {
           value={question} onChange={event => setQuestion(event.target.value)} readOnly={busy} required />
         <button className="primary" disabled={offline || busy || !question.trim()}>Ask</button>
       </form>
+      <Voice disabled={offline || busy} setQuestion={setQuestion} answer={result?.answer} />
       <div role="status" aria-live="polite">
         {offline && <p>Offline. Your question will stay here until you send it.</p>}
         {busy && <p>Checking the scorebook…</p>}

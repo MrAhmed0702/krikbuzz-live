@@ -1,0 +1,1450 @@
+diff --git a/ARCHITECTURE.md b/ARCHITECTURE.md
+index 2a194d0..2f77093 100644
+--- a/ARCHITECTURE.md
++++ b/ARCHITECTURE.md
+@@ -250,7 +250,19 @@ The document order follows the phone layout. A two-column grid starts at 801 CSS
+ 
+ The feed retains the last contiguous match and event cursor in memory when a connection closes. Offline events cancel the current attempt, timers and socket. Going online or choosing Retry starts a new attempt. Each attempt owns an abort signal, so superseded callbacks cannot overwrite newer state. Without a usable snapshot the client requests one first. Otherwise it resumes the original sequence, applies missed events, and enables predictions only after the ready frame and a usable standings response.
+ 
+-The last score stays visible during a disconnect. Chat and Ask retain drafts while the page stays mounted. A reconnect never repeats a submission. A timeout after a write can mean the server accepted it, so the UI directs the fan to check history. A cold offline launch and durable draft storage are outside this revision. A paused simulator can trigger the existing 15-second quiet-feed reconnect.
++The last score stays visible during a disconnect. Chat and Ask retain drafts while the page stays mounted. A reconnect never repeats a submission. A timeout after a write can mean the server accepted it, so the UI directs the fan to check history. Offline launch is limited to the public scorecard. Drafts do not survive a reload. A paused simulator can trigger the existing 15-second quiet-feed reconnect.
++
++### Offline scorecard
++
++The build runs `scripts/build-sw.mjs` after Vite. It fingerprints the public HTML, bundles, manifest, icons and service worker code. The new worker installs its own versioned cache before activation. Old tabs can finish using the old version. Activation removes only obsolete Krikbuzz shell caches. The fetch handler serves allowlisted same-origin public GET requests. API calls, credentials in Authorization headers, writes and WebSocket traffic stay outside the cache.
++
++On live updates, the client projects one scorecard into local storage. It contains the cycle, phase, innings length, batting figures, scores and device save time. No events, leaderboard, messages or account state are copied. Storage denial or invalid data leaves live operation available. After a disconnected reload the saved data is display-only. A new HTTP snapshot starts online recovery. A tab that stays open retains its existing replay cursor.
++
++### Completed innings
++
++The final delivery transaction stores a deterministic three-line recap from the completed batting card. The first innings uses the preserved card and score, since the current score is already zero at the change of innings. After broadcasting the ball and recap, a background model request ranks candidate highlights. The adapter accepts exactly three distinct in-range indices. All displayed numbers and the result come from the scorebook. A failed call leaves the scorebook recap intact. This limits variety and adds at most one inference request per new innings, independent of audience size.
++
++The two-row SQLite table `recaps(innings PRIMARY KEY, seq, body)` replaces the previous entry for that side. A late update must match the same closing sequence. Reconnecting clients with `recaps=1` receive the current list before ready. These side messages never advance the ball cursor. Both hibernating socket handlers acknowledge peer closure explicitly so reconnecting clients can finish the close handshake. Older clients and the original replay log are unchanged.
+ 
+ ### Fan chat
+ 
+diff --git a/README.md b/README.md
+index 1353042..742b74b 100644
+--- a/README.md
++++ b/README.md
+@@ -21,7 +21,7 @@ npm run check
+ npm run dev
+ ```
+ 
+-Open the URL printed by Vite. Watch the event number advance. The score stays visible during reconnects. Stop the server with Ctrl+C. After a successful build, `npm run preview` starts a local preview.
++Open the URL printed by Vite. Watch the event number advance. The score stays visible during reconnects. Stop the server with Ctrl+C. After a successful build, `npm run preview:pwa` starts a local preview with the production client and local Worker. The regular `npm run preview` uses the build’s remote AI binding and may require Wrangler login.
+ 
+ The public scoreboard uses local SQLite without a Cloudflare login. The account routes require a signing key. `npm run setup:local` generates an ignored `.dev.vars` with that key and an admin password hash. Save the printed email and password privately. The command never overwrites an existing file. If you already have one, generate a new file by running `node ../scripts/setup-local.mjs` from a new empty subfolder. Copy only the missing settings into your existing file, remove the temporary secrets file and restart Vite. Keep the admin email, salt and hash together. See [.env.example](.env.example).
+ 
+@@ -31,17 +31,18 @@ The timeline shows up to 80 deliveries from the current match. Choose **Boundari
+ 
+ `npm test` runs Vitest. `npm run build` builds the React client and Worker. `npm run check` runs the tests first and starts the build only if they pass.
+ 
+-The local Lesson 17 revision passed **347 tests** and both builds using Node.js 24.
++The local Lesson 18 revision passed **365 tests** and both builds using Node.js 24.
+ 
+ | Test suite | Passed | What it checks |
+ |---|---:|---|
++| [Offline and recaps](tests/lesson18.test.js) | 15 | Public scorecard projection, storage failures, cache isolation, validated selections and short chases |
+ | [Grounded AI](tests/lesson16.test.js) | 44 | Ask fixtures, commentary validation, cache reuse, malformed outputs, moderation and delayed responses with a model double |
+ | [Chat](tests/chat.test.js) | 30 | Moderation fixtures, authorization, input limits, concurrent posting, recovery, retention and simulated hosted failures |
+ | [Predictions](tests/predictions.test.js) | 6 | Exact and adjacent scoring, boundaries and migration |
+ | [Accounts](tests/accounts.test.js) | 6 | Registration, login, token verification, role enforcement, session expiry, logout and throttling |
+ | [Recovery](tests/recovery.test.js) | 5 | Offline start, resume cursor, stale callbacks, invalid responses and retry |
+ | [Feed](tests/feed.test.js) | 3 | Out-of-order arrivals, duplicates and failed application |
+-| [Persistence](tests/persistence.test.js) | 24 | Real SQLite with simulated alarms, HTTP reads, cursor validation, rollback, cycle changes, restart, delayed AI and Ask limits |
++| [Persistence](tests/persistence.test.js) | 27 | Real SQLite with simulated alarms, HTTP reads, cursor validation, rollback, cycle changes, restart, delayed AI, Ask limits and recap transactions |
+ | [Batting](tests/batting.test.js) | 27 | Player identity, scoring, strike changes, dismissals, tied leaders and replay |
+ | [Delivery generation](tests/generator.test.js) | 24 | Weighted outcomes, boundary values, event metadata and replay from a snapshot |
+ | [Match lifecycle](tests/match.test.js) | 23 | Innings changes, chases, results, cycle restarts and replay |
+@@ -135,6 +136,31 @@ Expected output is `{ score: '9/0', overs: '1.0', runRate: '9.00' }`. The assert
+ | M5 | Chat | Verified locally | Live messages, 5 per 10 seconds, abusive text blocked with 422 |
+ | M6 | AI commentary and Ask | Hosted check passed in local development | Developer verified Workers AI for Ask, chat and commentary. Public verification pending |
+ | M7 | Mobile and accessibility | Local browser checks passed | Keyboard, responsive widths, offline recovery and automated accessibility checks. Manual screen-reader and device review pending |
++| Bonus | Innings summaries | Local and simulated model checks passed | Confirm fresh Workers AI selection on a completed innings |
++| Bonus | Offline scorecard | Verified locally in Chromium | Check installed app on a physical phone |
++| Bonus | Voice Ask | Simulated input, playback and denial recovery | Verify microphone and speech service on a supported device |
++
++
++## Lesson 18 · Offline scorecard, innings recaps and voice
++
++### Test the installable build
++
++Run `npm run check` then `npm run preview:pwa`. Use **http://localhost:4173/** on the same browser profile throughout. This previews the production client with the local Worker, local moderation and a separate database in `.wrangler/pwa`. Use the existing local setup for admin access. Create a test fan here if needed. The simulator must be running for new deliveries.
++
++1. Wait for **Scorecard available offline** under the score. The browser may offer Install or Add to Home Screen. Installation is optional.
++2. Wait for a few deliveries and note the event number. Use the browser network tools to go offline, then reload normally. Check the saved time, event, score, batting figures and target. In the second innings, both cards should appear. A first visit requires connectivity.
++3. Restore the network. A fresh snapshot replaces the read-only card and the socket resumes live updates. Try the installed app on a phone over HTTPS before submission. Localhost is for testing on the same device.
++4. After a build update, visit online, close all app tabs and reopen to activate the new worker. Clearing site data removes the saved card. A regular development server does not register the service worker.
++
++### Verify the next innings
++
++Under **Card**, each completed innings has a headline and three highlights. The scorebook version appears immediately. Workers AI selects and orders verified facts when available. The two most recently completed innings remain accessible with their own match identifiers across the demo loop. Existing history from before this upgrade is not backfilled.
++
++For a local check run `npm run check:recap -- http://localhost:4173` in another terminal. For real inference start `npm run dev:ai` on the usual development port, then run `npm run check:recap -- --hosted`. The script waits up to 150 seconds for a newly completed innings, checks the closing ball, and requires three distinct highlights. Hosted mode also requires the Workers AI label. For a different port, put the origin before `--hosted`. The simulator must be advancing. Monitor Cloudflare usage because hosted mode requests one additional selection per innings, even with no viewers.
++
++### Voice Ask
++
++Sign in and open **Ask**. Where supported, press **Voice input**, allow microphone access and say “Who is the top scorer?” Review or edit the transcript and press **Ask**. **Read answer** speaks the returned answer. Recognition and playback support vary independently. English (India) is requested. The browser may send audio or text to a speech service. The app sends only the submitted question to the existing Ask API. No recording is saved by the app. Typing remains available when speech is absent or denied.
+ 
+ ## Lesson 17 · Using the match centre
+ 
+@@ -221,6 +247,7 @@ The [Worker](server/src/index.js) implements health, match listing, ball history
+ | `GET /api/matches/demo/chat` | Public `{messages}` ordered by message ID. |
+ | `POST /api/matches/demo/chat` | Fan Bearer token and JSON `{text}`. Returns 201 with `{message}`, 422 for abuse or 429 for excess attempts. |
+ | `/ws/chat?matchId=demo` | Read-only WebSocket. A history frame followed by chat frames. |
++| `GET /api/matches/demo/recaps` | Public `{recaps}` ordered newest first. Opt into live recap frames with `&recaps=1` on the match socket. |
+ | `POST /api/matches/:id/ask` | Bearer token and JSON `{question}` (1–240 characters). Returns `{answer,mode,source}`. Unsupported questions return 200 and `mode: "refused"`. Ten requests per account per minute, then 429. |
+ | `POST /api/matches/:id/simulate` | Admin Bearer token only. No body required. Generates and commits one delivery, returns `{ball}` and reschedules the next alarm. |
+ 
+@@ -267,6 +294,7 @@ Review the account and dry-run output. Before public account testing, set separa
+ | 24 Dec · ChatGPT / Codex | Integrate Workers AI for commentary, Ask and moderation | Validate generated lines, classify questions and derive facts from SQLite-backed state | Tightened whole-question matching after detecting a risk of answering historical questions with current scores. Developer review pending. | Vitest, local browser, socket replay and dry run checked. Provider behaviour simulated. Live accuracy and production performance remain open. |
+ | 25 Dec · ChatGPT / Codex | Investigate both hosted Ask fallbacks | Clarify label examples and validate exact aliases. Expose safe fallback categories. | Preserve the strict hosted assertion and server lookup. | Developer observed hosted chat and commentary labels. Developer reran the hosted check successfully for both Ask questions, moderation and all three lines. |
+ | 25 Dec · ChatGPT / Codex | Improve phone layout, keyboard access and recovery | Add section links, context-specific retries, connection status and in-memory draft retention | Keep the confirmed cursor through outages and avoid automatic resubmission. Developer review pending. | 347 tests, both builds, local Chromium, axe-core and 50-viewer replay checks passed. Public verification and human screen-reader review pending. |
++| 25 Dec · ChatGPT / Codex | Offline scorecard, innings recaps and optional speech | Cache the public shell, save only scorecard fields and let the model select three verified facts | Handled immediate microphone denial and acknowledged peer close frames after Wrangler stalled on reconnect. Developer review pending. | Local offline reload, new offline tab, recovery and recap replay passed. Model selection and speech were simulated. Verify real inference and device support separately. |
+ 
+ ## Reproduce the 50-viewer check
+ 
+diff --git a/client/src/App.jsx b/client/src/App.jsx
+index 7dfdc54..48e19e9 100644
+--- a/client/src/App.jsx
++++ b/client/src/App.jsx
+@@ -1,3 +1,5 @@
++import Recaps from "./Recaps.jsx";
++import { readCard, saveCard } from "./offline.js";
+ import Ask from "./Ask.jsx";
+ import Chat from "./Chat.jsx";
+ import Picks from "./Picks.jsx";
+@@ -24,7 +26,7 @@ function Chip({ ball }) {
+   return <span className={"chip " + style} role="img" title={title} aria-label={title}>{label}</span>;
+ }
+ 
+-function Score({ match, recent }) {
++function Score({ match, recent = [], saved = false }) {
+   const board = getScoreboard(match.score);
+   const target = getTarget(match);
+   const remaining = match.oversPerInnings * 6 - match.score.legalBalls;
+@@ -47,10 +49,10 @@ function Score({ match, recent }) {
+     <p className="chase">{results[getMatchResult(match)] ?? (target
+       ? "Mumbai need " + (target - match.score.totalRuns) + " from " + remaining + " balls"
+       : "Mumbai Strikers will bat second")}</p>
+-    <div className="over">
++    {!saved && <div className="over">
+       <span className="label">{last ? "Over " + last.over + " · Inn " + last.innings : "First ball due"}</span>
+       {over.map(ball => <Chip key={ball.seq} ball={ball} />)}
+-    </div>
++    </div>}
+   </section>;
+ }
+ 
+@@ -127,15 +129,46 @@ function Shortcuts() {
+     </a>)}</nav>;
+ }
+ 
++function SavedScore({ saved }) {
++  if (!saved) return <p className="empty">No saved scorecard yet. Connect once to save a match on this device.</p>;
++  const { savedAt, match } = saved;
++  return <section className="stack saved" aria-label="Saved scorecard">
++    <div>
++      <h2>Saved scorecard</h2>
++      <p>Match {match.cycle} · Event #{match.score.lastSeq}</p>
++      <small>Saved {new Date(savedAt).toLocaleString()} · Read only</small>
++    </div>
++    <Score match={match} saved />
++    <Batting card={match.batting} score={match.score} />
++    {match.firstInningsBatting && <Batting card={match.firstInningsBatting} score={match.firstInningsScore} />}
++  </section>;
++}
++
++function OfflineStatus({ match }) {
++  const [available, setAvailable] = useState(false);
++  const [stored, setStored] = useState(false);
++  useEffect(() => {
++    if (!("serviceWorker" in navigator)) return;
++    let active = true;
++    navigator.serviceWorker.ready.then(() => { if (active) setAvailable(true); });
++    return () => { active = false; };
++  }, []);
++  useEffect(() => { setStored(saveCard(match)); }, [match]);
++  return <p className="offline-state">{!stored ? "Scorecard storage unavailable" :
++    available ? "✓ Scorecard available offline" : "Offline launch not ready"}</p>;
++}
++
+ export default function App() {
+   const [session, setSession] = useState(null);
+   const [status, setStatus] = useState("Connecting");
++  const [saved] = useState(readCard);
++  const [recaps, setRecaps] = useState([]);
+   const [view, setView] = useState(null);
+   const dialog = useRef(null);
+   const signIn = () => dialog.current.showModal();
+   const watcher = useRef(null);
+   useEffect(() => {
+-    watcher.current = watchDemo(setView, setStatus);
++    watcher.current = watchDemo(setView, setStatus, setRecaps);
+     return () => watcher.current.stop();
+   }, []);
+   const match = view?.match;
+@@ -147,7 +180,7 @@ export default function App() {
+     <a href="#main" className="skip">Skip to match</a>
+     <header><div className="row masthead">
+       <h1>Krikbuzz <em>Live</em></h1>
+-      <Account dialog={dialog} session={session} setSession={setSession} />
++      {(match || !offline) && <Account dialog={dialog} session={session} setSession={setSession} />}
+     </div></header>
+     <div className="dock">
+       <div className="toolbar">
+@@ -166,11 +199,16 @@ export default function App() {
+           {offline ? "We’ll reconnect when you’re back online." : "Retrying automatically."}</p>
+         {!offline && <button onClick={() => watcher.current.reconnect()}>Retry now</button>}
+       </div>}
++      {!match && trouble && <SavedScore saved={saved} />}
+       {match ? <div className="layout">
+         <div className="stack">
+-          <Score {...view} />
++          <div>
++            <Score {...view} />
++            {import.meta.env.PROD && live && <OfflineStatus match={match} />}
++          </div>
+           <Timeline {...view} />
+           <section className="stack" id="card" tabIndex={-1} aria-label="Batting scorecard">
++            <Recaps recaps={recaps} />
+             <Batting card={match.batting} score={match.score} />
+             {match.firstInningsBatting && <Batting card={match.firstInningsBatting} score={match.firstInningsScore} />}
+           </section>
+diff --git a/client/src/Ask.jsx b/client/src/Ask.jsx
+index 6c9d405..cf848d0 100644
+--- a/client/src/Ask.jsx
++++ b/client/src/Ask.jsx
+@@ -1,3 +1,4 @@
++import Voice from "./Voice.jsx";
+ import { useState } from "react";
+ 
+ const prompts = ["Who is the top scorer?", "What is the run rate?", "How many extras?"];
+@@ -38,6 +39,7 @@ export default function Ask({ session, offline, signIn }) {
+           value={question} onChange={event => setQuestion(event.target.value)} readOnly={busy} required />
+         <button className="primary" disabled={offline || busy || !question.trim()}>Ask</button>
+       </form>
++      <Voice disabled={offline || busy} setQuestion={setQuestion} answer={result?.answer} />
+       <div role="status" aria-live="polite">
+         {offline && <p>Offline. Your question will stay here until you send it.</p>}
+         {busy && <p>Checking the scorebook…</p>}
+diff --git a/client/src/Recaps.jsx b/client/src/Recaps.jsx
+new file mode 100644
+index 0000000..f57f8d6
+--- /dev/null
++++ b/client/src/Recaps.jsx
+@@ -0,0 +1,22 @@
++import { useState } from "react";
++
++export default function Recaps({ recaps }) {
++  const [selected, select] = useState(null);
++  if (!recaps.length) return null;
++  const recap = recaps.find(r => r.seq === selected) ?? recaps[0];
++  return <section className="panel card recap" aria-label="Innings recaps">
++    <div className="row"><h2>Innings recap</h2>
++      <small>{recap.mode === "workers-ai" ? "AI picks" : "Scorebook"}</small></div>
++    <div className="filters" role="group" aria-label="Completed innings">
++      {recaps.map(item => <button key={item.seq} aria-pressed={item.seq === recap.seq}
++        onClick={() => select(item === recaps[0] ? null : item.seq)}>
++        Match {item.cycle} · Inn {item.innings}
++      </button>)}
++    </div>
++    <p>{recap.headline}</p>
++    <ol aria-label="Three highlights">
++      {recap.highlights.map((line,i) => <li key={line}><b>{i+1}</b>{line}</li>)}
++    </ol>
++    <small>Through event #{recap.seq} · {recap.mode === "workers-ai" ? "Selected by Workers AI" : "From the recorded innings"}</small>
++  </section>;
++}
+diff --git a/client/src/Voice.jsx b/client/src/Voice.jsx
+new file mode 100644
+index 0000000..c85fd92
+--- /dev/null
++++ b/client/src/Voice.jsx
+@@ -0,0 +1,88 @@
++import { useEffect, useRef, useState } from "react";
++
++export default function Voice({ disabled, setQuestion, answer }) {
++  const Recognizer = window.SpeechRecognition || window.webkitSpeechRecognition;
++  const speech = window.speechSynthesis;
++  const current = useRef(null);
++  const [listening, setListening] = useState(false);
++  const [speaking, setSpeaking] = useState(false);
++  const [message, setMessage] = useState("");
++
++  useEffect(() => {
++    setSpeaking(false);
++    setListening(false);
++    if (disabled) setMessage("");
++    return () => {
++      const mic = current.current;
++      current.current = null;
++      mic?.abort();
++      speech?.cancel();
++    };
++  }, [disabled, speech, answer]);
++
++  function listen() {
++    if (listening) {
++      const mic = current.current;
++      current.current = null;
++      mic?.abort();
++      setListening(false);
++      setMessage("Stopped.");
++      return;
++    }
++    try {
++      const mic = new Recognizer();
++      current.current = mic;
++      mic.lang = "en-IN";
++      mic.continuous = false;
++      mic.interimResults = false;
++      mic.onresult = event => {
++        const text = event.results[0][0].transcript.trim();
++        if (current.current !== mic) return;
++        setQuestion(text.slice(0, 240));
++        setMessage("Review your question, then press Ask.");
++      };
++      mic.onerror = event => {
++        if (current.current !== mic) return;
++        setMessage(event.error === "aborted" ? "Stopped." : "Voice unavailable. Type your question instead.");
++      };
++      mic.onend = () => {
++        if (current.current !== mic) return;
++        current.current = null;
++        setListening(false);
++      };
++      setMessage("");
++      setListening(true);
++      mic.start();
++    } catch {
++      current.current = null;
++      setListening(false);
++      setMessage("Microphone unavailable. You can still type.");
++    }
++  }
++
++  function read() {
++    if (speaking) {
++      speech.cancel();
++      setSpeaking(false);
++      return;
++    }
++    try {
++      const line = new SpeechSynthesisUtterance(answer);
++      line.lang = "en-IN";
++      line.onend = () => setSpeaking(false);
++      line.onerror = () => { setSpeaking(false); setMessage("Audio playback unavailable."); };
++      setSpeaking(true);
++      speech.speak(line);
++    } catch { setSpeaking(false); setMessage("Audio playback unavailable."); }
++  }
++
++  if (!Recognizer && !speech) return null;
++  return <div className="voice">
++    {Recognizer && <button type="button" className="prompt" disabled={disabled || speaking}
++      onClick={listen}>{listening ? "Stop listening" : "Voice input"}</button>}
++    {speech && answer && <button type="button" className="prompt" disabled={listening}
++      onClick={read}>{speaking ? "Stop audio" : "Read answer"}</button>}
++    {Recognizer && <small>Your browser may send audio to its speech service. You can also type.</small>}
++    <small role="status">{listening ? "Listening…" : message}</small>
++  </div>;
++}
+diff --git a/client/src/feed.js b/client/src/feed.js
+index 7385f08..83dba9c 100644
+--- a/client/src/feed.js
++++ b/client/src/feed.js
+@@ -31,7 +31,7 @@ export function createFeed(snapshot) {
+   };
+ }
+ 
+-export function watchDemo(onMatch, onStatus) {
++export function watchDemo(onMatch, onStatus, onRecaps = () => {}) {
+   let controller;
+   let feed, socket, timer, watchdog;
+   let retries = 0;
+@@ -60,7 +60,7 @@ export function watchDemo(onMatch, onStatus) {
+       }
+ 
+       onStatus("Catching up");
+-      const url = new URL("/ws?matchId=demo&commentary=1&since=" + feed.current.score.lastSeq, location.href);
++      const url = new URL("/ws?matchId=demo&commentary=1&recaps=1&since=" + feed.current.score.lastSeq, location.href);
+       url.protocol = location.protocol === "https:" ? "wss:" : "ws:";
+       const ws = new WebSocket(url);
+       socket = ws;
+@@ -74,6 +74,10 @@ export function watchDemo(onMatch, onStatus) {
+         armTimeout();
+         try {
+           const frame = JSON.parse(data);
++          if (frame.type === "recaps") {
++            onRecaps(frame.recaps);
++            return;
++          }
+           if (frame.type === "ready") {
+             if (frame.through !== feed.current.score.lastSeq || feed.hasGap) {
+               ws.close(4001, "Incomplete replay");
+diff --git a/client/src/main.jsx b/client/src/main.jsx
+index 9798c7c..b55c544 100644
+--- a/client/src/main.jsx
++++ b/client/src/main.jsx
+@@ -8,3 +8,10 @@ createRoot(document.getElementById("root")).render(
+     <App />
+   </StrictMode>,
+ );
++
++// Never cache Vite's development server or hot-reload modules.
++if (import.meta.env.PROD && "serviceWorker" in navigator) {
++  navigator.serviceWorker.register("/sw.js").catch(() => {
++    console.warn("Offline launch is unavailable. The live match still works.");
++  });
++}
+diff --git a/client/src/offline.js b/client/src/offline.js
+new file mode 100644
+index 0000000..182e3dd
+--- /dev/null
++++ b/client/src/offline.js
+@@ -0,0 +1,52 @@
++// One read-only public scorecard. Do not serialize the feed, chat, picks or session.
++const key = "krikbuzz:demo:scorecard:v1";
++const count = n => Number.isSafeInteger(n) && n >= 0;
++
++function score({ totalRuns, wickets, legalBalls, lastSeq }) {
++  if (![totalRuns, wickets, legalBalls, lastSeq].every(count) || wickets > 10 || legalBalls > lastSeq)
++    throw Error("Invalid score");
++  return { totalRuns, wickets, legalBalls, lastSeq };
++}
++
++function card({ teamName, extras, strikerIndex, batters }) {
++  if (typeof teamName !== "string" || !count(extras) || !Array.isArray(batters) ||
++      batters.length < 2 || batters.length > 11 ||
++      !(strikerIndex === null || (count(strikerIndex) && strikerIndex < batters.length))) throw Error("Invalid card");
++  return {
++    teamName, extras, strikerIndex,
++    batters: batters.map(({ id, name, runs, ballsFaced, fours, sixes, isOut }) => {
++      if (typeof name !== "string" || typeof id !== "string" || typeof isOut !== "boolean" ||
++          ![runs, ballsFaced, fours, sixes].every(count)) throw Error("Invalid batter");
++      return { id, name, runs, ballsFaced, fours, sixes, isOut };
++    }),
++  };
++}
++
++function project(match) {
++  const { cycle, phase, oversPerInnings } = match;
++  if (!count(cycle) || !cycle || !count(oversPerInnings) || !oversPerInnings ||
++      !["FIRST_INNINGS", "SECOND_INNINGS", "COMPLETE"].includes(phase)) throw Error("Invalid match");
++  const first = phase === "FIRST_INNINGS";
++  return {
++    cycle, phase, oversPerInnings,
++    score: score(match.score), batting: card(match.batting),
++    firstInningsScore: first ? null : score(match.firstInningsScore),
++    firstInningsBatting: first ? null : card(match.firstInningsBatting),
++  };
++}
++
++export function saveCard(match) {
++  try {
++    const data = { savedAt: Date.now(), match: project(match) };
++    localStorage.setItem(key, JSON.stringify(data));
++    return true;
++  } catch { return false; }
++}
++
++export function readCard() {
++  try {
++    const data = JSON.parse(localStorage.getItem(key));
++    if (!count(data?.savedAt) || !Number.isFinite(new Date(data.savedAt).valueOf())) return null;
++    return { savedAt: data.savedAt, match: project(data.match) };
++  } catch { return null; }
++}
+diff --git a/client/src/styles.css b/client/src/styles.css
+index 0934659..3e6f633 100644
+--- a/client/src/styles.css
++++ b/client/src/styles.css
+@@ -170,3 +170,13 @@ dialog .filters { flex-wrap:wrap }
+ dialog .filters button { flex:1 1 86px }
+ .prompt { color:#0a6043; background:#edf6e7; padding-inline:14px; margin-top:6px }
+ .prompt:hover { background:#dbf2bf }
++.offline-state { margin:6px 6px 0; font-size:.8rem; color:#466057 }
++.saved { max-width:640px; margin:auto }
++.saved > div { padding:8px 4px }
++.recap { background:linear-gradient(135deg,#f5ffe5,#fff 60%); border-color:#cedfc2 }
++.recap .filters { flex-wrap:wrap; margin:12px 0 }
++.recap ol { margin:12px 0; max-height:none }
++.recap li { font-size:.88rem }
++.recap li b { border-radius:50%; background:#d5f3ac; display:grid; place-items:center; flex:0 0 26px; height:26px }
++.voice button { margin:10px 6px 6px 0; font-size:.83rem }
++.voice small { margin-top:4px }
+diff --git a/client/src/sw.js b/client/src/sw.js
+new file mode 100644
+index 0000000..863b4b2
+--- /dev/null
++++ b/client/src/sw.js
+@@ -0,0 +1,29 @@
++// scripts/build-sw.mjs supplies shell.files and a content-based version.
++// Let the browser activate updates after the previous tabs close.
++const prefix = "krikbuzz-shell-";
++const cacheName = prefix + shell.version;
++
++self.addEventListener("install", event => {
++  event.waitUntil(caches.open(cacheName).then(cache =>
++    cache.addAll(shell.files.map(path => new Request(path, { cache: "reload" })))));
++});
++
++self.addEventListener("activate", event => {
++  event.waitUntil((async () => {
++    for (const key of await caches.keys()) {
++      if (key.startsWith(prefix) && key !== cacheName) await caches.delete(key);
++    }
++    await self.clients.claim();
++  })());
++});
++
++self.addEventListener("fetch", event => {
++  const request = event.request;
++  const url = new URL(request.url);
++  if (request.method !== "GET" || url.origin !== self.location.origin ||
++      request.headers.has("Authorization")) return;
++  const path = url.pathname === "/index.html" ? "/" : url.pathname;
++  if (!shell.files.includes(path)) return;
++  event.respondWith(caches.open(cacheName).then(async cache =>
++    (await cache.match(path)) ?? fetch(request)));
++});
+diff --git a/index.html b/index.html
+index 60e31a8..25bf890 100644
+--- a/index.html
++++ b/index.html
+@@ -4,6 +4,9 @@
+     <meta charset="UTF-8" />
+     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+     <meta name="theme-color" content="#113e32" />
++    <link rel="manifest" href="/manifest.webmanifest" />
++    <link rel="icon" href="/krikbuzz-192.png" />
++    <link rel="apple-touch-icon" href="/krikbuzz-192.png" />
+     <title>Krikbuzz Live · Match centre</title>
+   </head>
+   <body>
+diff --git a/package.json b/package.json
+index 9adde1c..aafdf17 100644
+--- a/package.json
++++ b/package.json
+@@ -10,11 +10,13 @@
+     "dev": "vite",
+     "dev:ai": "vite --mode hosted",
+     "check:ai": "node scripts/check-ai.mjs",
++    "check:recap": "node scripts/check-recap.mjs",
+     "setup:local": "node scripts/setup-local.mjs",
+     "check:sockets": "node scripts/check-sockets.mjs",
+     "test": "vitest run",
+-    "build": "vite build",
++    "build": "vite build && node scripts/build-sw.mjs",
+     "preview": "vite preview",
++    "preview:pwa": "wrangler dev --local --config wrangler.jsonc --assets dist/client --port 4173 --inspector-port 9298 --persist-to .wrangler/pwa",
+     "check": "npm run test && npm run build"
+   },
+   "dependencies": {
+diff --git a/public/krikbuzz-192.png b/public/krikbuzz-192.png
+new file mode 100644
+index 0000000000000000000000000000000000000000..5cbb7faf60384cd30745ad8e637a35940f925ce1
+GIT binary patch
+literal 5299
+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
+
+literal 0
+HcmV?d00001
+
+diff --git a/public/krikbuzz-512.png b/public/krikbuzz-512.png
+new file mode 100644
+index 0000000000000000000000000000000000000000..5da7c7ead6b20b9e9af5c47a6ffa1799a066539b
+GIT binary patch
+literal 15673
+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
+
+literal 0
+HcmV?d00001
+
+diff --git a/public/manifest.webmanifest b/public/manifest.webmanifest
+new file mode 100644
+index 0000000..be85ba8
+--- /dev/null
++++ b/public/manifest.webmanifest
+@@ -0,0 +1,15 @@
++{
++  "id": "/",
++  "name": "Krikbuzz Live",
++  "short_name": "Krikbuzz",
++  "description": "Live cricket with a saved scorecard for offline use.",
++  "start_url": "/",
++  "scope": "/",
++  "display": "standalone",
++  "background_color": "#f1f4ef",
++  "theme_color": "#113e32",
++  "icons": [
++    { "src": "/krikbuzz-192.png", "sizes": "192x192", "type": "image/png" },
++    { "src": "/krikbuzz-512.png", "sizes": "512x512", "type": "image/png" }
++  ]
++}
+diff --git a/scripts/build-sw.mjs b/scripts/build-sw.mjs
+new file mode 100644
+index 0000000..617c3e3
+--- /dev/null
++++ b/scripts/build-sw.mjs
+@@ -0,0 +1,17 @@
++// Vite has finished naming the client bundles. Only cache the public shell.
++import { readFileSync, writeFileSync, readdirSync } from "node:fs";
++import { createHash } from "node:crypto";
++
++const root = "dist/client";
++const assets = readdirSync(root + "/assets").sort()
++  .filter(file => /\.(js|css|svg|woff2|png)$/.test(file)).map(file => "/assets/" + file);
++if (!assets.some(path => path.endsWith(".js"))) throw Error("Missing client bundle");
++const files = ["/", "/manifest.webmanifest", "/krikbuzz-192.png", "/krikbuzz-512.png", ...assets];
++const worker = readFileSync("client/src/sw.js", "utf8");
++const hash = createHash("sha256").update(worker);
++for (const file of files) {
++  hash.update(file).update(readFileSync(root + (file === "/" ? "/index.html" : file)));
++}
++const version = hash.digest("hex").slice(0, 16);
++writeFileSync(root + "/sw.js", "const shell = " + JSON.stringify({ version, files }) + ";\n" + worker);
++console.log("Offline shell", version, files.length, "public files");
+diff --git a/scripts/check-recap.mjs b/scripts/check-recap.mjs
+new file mode 100644
+index 0000000..8263e49
+--- /dev/null
++++ b/scripts/check-recap.mjs
+@@ -0,0 +1,47 @@
++import assert from "node:assert/strict";
++
++const args = process.argv.slice(2);
++const hosted = args.includes("--hosted");
++const origin = new URL(args.find(value => !value.startsWith("--")) ?? "http://localhost:5173");
++const response = await fetch(new URL("/api/matches", origin), { signal: AbortSignal.timeout(12000) });
++assert(response.ok, "Cannot read the match");
++const start = (await response.json()).matches[0].lastSeq;
++const url = new URL("/ws?matchId=demo&recaps=1&since=" + start, origin);
++url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
++console.log("Waiting for the next completed innings after #" + start + ". Keep the simulator running.");
++const ws = new WebSocket(url);
++let cursor = start;
++const balls = new Map();
++try {
++  const recap = await new Promise((resolve, reject) => {
++    const timer = setTimeout(() => reject(Error("No fresh " + (hosted ? "Workers AI " : "") +
++      "recap in 150 seconds. Check simulation, AI binding, output format and quota.")), 150000);
++    ws.onclose = () => { clearTimeout(timer); reject(Error("Match socket closed")); };
++    ws.onerror = () => { clearTimeout(timer); reject(Error("Match socket failed")); };
++    ws.onmessage = ({ data }) => {
++      try {
++        const frame = JSON.parse(data);
++        if (frame.type === "ball") {
++          assert.equal(frame.seq, ++cursor);
++          balls.set(frame.seq, frame);
++        }
++        if (frame.type !== "recaps") return;
++        for (const item of frame.recaps) {
++          if (item.seq <= start || (hosted && item.mode !== "workers-ai")) continue;
++          const ball = balls.get(item.seq);
++          assert.equal(item.cycle, ball.cycle);
++          assert.equal(item.innings, ball.innings);
++          assert(item.headline.includes(" " + ball.score.totalRuns + "/" + ball.score.wickets + " "));
++          assert.equal(item.highlights.length, 3);
++          assert.equal(new Set(item.highlights).size, 3);
++          assert(item.highlights.every(line => typeof line === "string" && line.trim()));
++          clearTimeout(timer);
++          resolve(item);
++          return;
++        }
++      } catch (error) { clearTimeout(timer); reject(error); }
++    };
++  });
++  console.log(recap);
++  console.log(hosted ? "Hosted recap passed" : "Recap passed");
++} finally { ws.close(); }
+diff --git a/server/src/chat.js b/server/src/chat.js
+index 9626be9..6398d03 100644
+--- a/server/src/chat.js
++++ b/server/src/chat.js
+@@ -74,6 +74,11 @@ export class ChatRoom {
+     socket.close(1008, "Use HTTP to send chat");
+   }
+ 
++  // Complete the peer-initiated close handshake before a viewer rejoins.
++  webSocketClose(socket) {
++    socket.close(1000, "Closed");
++  }
++
+   webSocketError(socket) {
+     socket.close(1011, "Chat disconnected");
+   }
+diff --git a/server/src/index.js b/server/src/index.js
+index 264ed6b..f6caa58 100644
+--- a/server/src/index.js
++++ b/server/src/index.js
+@@ -87,10 +87,11 @@ export default {
+     }
+ 
+     const health = pathname === "/api/health";
++    const recaps = pathname === "/api/matches/demo/recaps";
+     const history = pathname === "/api/matches/demo/balls";
+ 
+     const socket = pathname === "/ws";
+-    if (!socket && !health && !history && pathname !== "/api/matches") {
++    if (!recaps && !socket && !health && !history && pathname !== "/api/matches") {
+       return Response.json({ error: "Not found" }, { status: 404 });
+     }
+ 
+diff --git a/server/src/match-coordinator.js b/server/src/match-coordinator.js
+index ff9e64a..31b22aa 100644
+--- a/server/src/match-coordinator.js
++++ b/server/src/match-coordinator.js
+@@ -1,3 +1,4 @@
++import { recapFacts, scorebookRecap, summarize } from "./recap.js";
+ import { Commentary } from "./commentary.js";
+ import { answerQuestion } from "./ask.js";
+ import { Predictions } from "./predictions.js";
+@@ -24,6 +25,7 @@ export class MatchCoordinator {
+     this.sql.exec("CREATE TABLE IF NOT EXISTS asks (fan TEXT, at INTEGER)");
+     this.sql.exec("CREATE INDEX IF NOT EXISTS asks_by_time ON asks(at)");
+     this.sql.exec("CREATE INDEX IF NOT EXISTS asks_by_fan ON asks(fan)");
++    this.sql.exec("CREATE TABLE IF NOT EXISTS recaps (innings INTEGER PRIMARY KEY, seq INTEGER, body TEXT)");
+     this.picks = new Predictions(this.sql);
+     this.sql.exec(`CREATE TABLE IF NOT EXISTS deliveries (
+       seq INTEGER PRIMARY KEY,
+@@ -65,6 +67,9 @@ export class MatchCoordinator {
+ 
+   async fetch(request) {
+     const path = new URL(request.url).pathname;
++    if (path === "/api/matches/demo/recaps" && request.method === "GET") {
++      return Response.json({ recaps: this.recaps() }, { headers });
++    }
+     if (path === "/api/matches/demo/ask" && request.method === "POST") {
+       const { id, question } = await request.json();
+       const now = Date.now();
+@@ -118,13 +123,25 @@ export class MatchCoordinator {
+     }
+ 
+     const since = Number(url.searchParams.get("since"));
+-    if (url.pathname === "/ws") return this.subscribe(since, lastSeq, enhanced);
++    if (url.pathname === "/ws") return this.subscribe(since, lastSeq, enhanced, url.searchParams.get("recaps") === "1");
+     return historyResponse(this.sql, since, lastSeq, enhanced ? this.commentary : null);
+   }
+ 
+-  subscribe(since, through, enhanced) {
++  // Keep one finished innings per side so the final recap survives the loop.
++  recaps() {
++    return this.sql.exec("SELECT body FROM recaps ORDER BY seq DESC").toArray()
++      .map(row => JSON.parse(row.body));
++  }
++
++  publishRecaps() {
++    this.broadcast(JSON.stringify({ type: "recaps", recaps: this.recaps() }), "recaps");
++  }
++
++  subscribe(since, through, enhanced, includeRecaps) {
+     const [client, server] = Object.values(new WebSocketPair());
+-    this.ctx.acceptWebSocket(server, enhanced ? ["commentary"] : []);
++    const tags = enhanced ? ["commentary"] : [];
++    if (includeRecaps) tags.push("recaps");
++    this.ctx.acceptWebSocket(server, tags);
+     const response = new Response(null, { status: 101, webSocket: client });
+ 
+     // There is no await between registration, SQLite replay and the ready frame.
+@@ -156,6 +173,7 @@ export class MatchCoordinator {
+           });
+         server.send(JSON.stringify({ type: "commentary", updates }));
+       }
++      if (includeRecaps) server.send(JSON.stringify({ type: "recaps", recaps: this.recaps() }));
+       server.send(JSON.stringify({ type: "ready", through }));
+     }
+     return response;
+@@ -165,6 +183,11 @@ export class MatchCoordinator {
+     socket.close(1008, "Read-only match feed");
+   }
+ 
++  // Complete the peer-initiated close handshake before a viewer rejoins.
++  webSocketClose(socket) {
++    socket.close(1000, "Closed");
++  }
++
+   webSocketError(socket) {
+     socket.close(1011, "Connection error");
+   }
+@@ -216,6 +239,7 @@ export class MatchCoordinator {
+     const event = { type: "ball", ...ball, timestamp: now, score };
+ 
+     Object.assign(event, this.commentary.describe(event));
++    const facts = before.phase !== next.phase ? recapFacts(next, ball.innings) : null;
+     let payload;
+     await this.storage.transaction(async () => {
+       event.leaderboard = this.picks.settle(event, next, cycleStart);
+@@ -225,6 +249,10 @@ export class MatchCoordinator {
+         "INSERT INTO deliveries (seq, cycle_start, due_at, event) VALUES (?, ?, ?, ?)",
+         ball.seq, cycleStart, dueAt, payload,
+       );
++      if (facts) {
++        this.sql.exec("INSERT OR REPLACE INTO recaps VALUES(?,?,?)",
++          facts.innings, facts.seq, JSON.stringify(scorebookRecap(facts)));
++      }
+       if (!this.paused) await this.storage.setAlarm(dueAt);
+     });
+ 
+@@ -234,6 +262,15 @@ export class MatchCoordinator {
+     this.cycleStart = cycleStart;
+     this.dueAt = dueAt;
+     this.broadcast(payload);
++    if (facts) {
++      this.publishRecaps();
++      if (this.ai) this.ctx.waitUntil(summarize(facts, this.ai).then(recap => {
++        // A late result cannot replace a newer innings from a different match.
++        const [saved] = this.sql.exec("UPDATE recaps SET body=? WHERE innings=? AND seq=? RETURNING seq",
++          JSON.stringify(recap), facts.innings, facts.seq);
++        if (saved) this.publishRecaps();
++      }).catch(() => { /* Keep the committed scorebook version. */ }));
++    }
+     // Queue inference only after the score is committed and broadcast.
+     if (this.ai && event.commentarySource !== "workers-ai") {
+       this.ctx.waitUntil(this.commentary.generate(event).then(line => {
+diff --git a/server/src/recap.js b/server/src/recap.js
+new file mode 100644
+index 0000000..caf42a8
+--- /dev/null
++++ b/server/src/recap.js
+@@ -0,0 +1,56 @@
++import { getScoreboard } from "./cricket/scoring.js";
++import { getTopScorers } from "./cricket/batting.js";
++import { getMatchResult } from "./cricket/match.js";
++import { complete } from "./workers-ai.js";
++
++// Capture the side that just finished, even when the chase has already opened.
++export function recapFacts(match, innings) {
++  const first = innings === 1;
++  const score = first ? match.firstInningsScore : match.score;
++  const card = first ? match.firstInningsBatting : match.batting;
++  if (!score || ![1, 2].includes(innings) || (!first && match.phase !== "COMPLETE")) {
++    throw Error("Innings still open");
++  }
++  const board = getScoreboard(score);
++  const leaders = getTopScorers(card);
++  const total = key => card.batters.reduce((sum, batter) => sum + batter[key], 0);
++  const runs = score.totalRuns - card.extras;
++  const fours = total("fours"), sixes = total("sixes");
++  const result = { TEAM_A_WON: "Ahmedabad won.", TEAM_B_WON: "Mumbai won.", TIE: "Match tied." };
++  const finish = first ? "Mumbai need " + (score.totalRuns + 1) + " to win." : result[getMatchResult(match)];
++  const top = leaders.length ? "Top score · " + leaders.map(b => b.name).join(" and ") +
++    " (" + leaders[0].runs + ")" : "No runs off the bat";
++  const highlights = [
++    top,
++    `Boundaries · ${fours} ${fours === 1 ? "four" : "fours"} and ${sixes} ${sixes === 1 ? "six" : "sixes"}`,
++    `Extras · ${card.extras} of ${score.totalRuns} ${score.totalRuns === 1 ? "run" : "runs"}`,
++    "Wickets lost · " + score.wickets,
++    "Run rate · " + (score.legalBalls ? board.runRate : "No legal deliveries"),
++  ];
++  if (runs > 0) highlights.push("Non-boundary runs off the bat · " + (runs - 4 * fours - 6 * sixes));
++  return {
++    cycle: match.cycle, innings, seq: score.lastSeq, team: card.teamName,
++    headline: card.teamName + " finished on " + board.score + " after " + board.overs + " overs. " + finish,
++    highlights,
++  };
++}
++
++export function scorebookRecap(facts) {
++  return { ...facts, highlights: facts.highlights.slice(0, 3), mode: "scorebook" };
++}
++
++// Extractive summarization. The model decides which facts matter most.
++// The only outputs allowed into the UI are three different server-written lines.
++export async function summarize(facts, ai) {
++  const options = facts.highlights.map((line, i) => (i + 1) + ". " + line);
++  const text = await complete(ai,
++    "Edit a cricket innings recap. Pick the three most noteworthy distinct highlights in order of importance. " +
++    "Return only three different list numbers separated by commas, for example 2,1,4. No prose.",
++    [facts.headline, ...options].join("\n"), 20);
++  if (!/^\d\s*,\s*\d\s*,\s*\d$/.test(text)) throw Error("Invalid recap selection");
++  const ids = text.split(",").map(Number);
++  if (new Set(ids).size !== 3 || ids.some(id => id < 1 || id > options.length)) {
++    throw Error("Invalid highlight index");
++  }
++  return { ...facts, highlights: ids.map(id => facts.highlights[id - 1]), mode: "workers-ai" };
++}
+diff --git a/tests/lesson18.test.js b/tests/lesson18.test.js
+new file mode 100644
+index 0000000..0f5e474
+--- /dev/null
++++ b/tests/lesson18.test.js
+@@ -0,0 +1,130 @@
++import { afterEach, expect, test, vi } from "vitest";
++import { readFileSync } from "node:fs";
++import { runInNewContext } from "node:vm";
++import { createMatch, applyMatchDelivery } from "../server/src/cricket/match.js";
++import { generateDelivery } from "../server/src/cricket/generator.js";
++import { recapFacts, scorebookRecap, summarize } from "../server/src/recap.js";
++import { saveCard, readCard } from "../client/src/offline.js";
++
++function play(match, ...rolls) {
++  return rolls.reduce((state, roll) => applyMatchDelivery(state, generateDelivery(state, () => roll)), match);
++}
++const chase = play(createMatch(1), 0.4, 0, 0.75, 0, 0.4, 0.93, 0.6);
++const facts = recapFacts(chase, 1);
++const ai = response => ({ run: vi.fn(async () => ({ response })) });
++
++test("the closing card retains runs, extras, top scorer and the target", () => {
++  expect(facts.seq).toBe(7);
++  expect(facts.headline).toContain("9/0 after 1.0 overs. Mumbai need 10");
++  expect(facts.highlights[0]).toContain("Mira Desai (5)");
++  expect(facts.highlights[2]).toContain("1 of 9");
++  expect(scorebookRecap(facts).highlights).toHaveLength(3);
++  expect(() => recapFacts(chase, 2)).toThrow();
++  expect(() => recapFacts(createMatch(), 1)).toThrow();
++});
++
++test("winning chase can finish on an extra and zero batting runs have no leader", () => {
++  const second = play(createMatch(1), 0, 0, 0, 0, 0, 0);
++  const won = play(second, 0.93);
++  const recap = recapFacts(won, 2);
++  expect(recap.headline).toContain("1/0 after 0.0 overs. Mumbai won.");
++  expect(recap.highlights[0]).toBe("No runs off the bat");
++  expect(recap.highlights[4]).toContain("No legal deliveries");
++});
++
++test("AI may select and order three facts without inventing text", async () => {
++  const recap = await summarize(facts, ai("3, 1, 4"));
++  expect(recap.mode).toBe("workers-ai");
++  expect(recap.highlights).toEqual([2,0,3].map(i => facts.highlights[i]));
++  expect(recap.headline).toBe(facts.headline);
++});
++
++test.each(["1,1,3", "1,2,9", "0,1,2", "2,3", "1,2,3,4", "1,2,3 scored 999", ""])(
++  "recap rejects unverified selection %j", async text => {
++    await expect(summarize(facts, ai(text))).rejects.toThrow();
++  },
++);
++
++afterEach(() => vi.unstubAllGlobals());
++
++test("only public batting and score fields make the offline round trip", () => {
++  let raw;
++  vi.stubGlobal("localStorage", { setItem: (_, value) => { raw = value; }, getItem: () => raw });
++  const input = structuredClone(chase);
++  input.token = input.batting.email = input.firstInningsScore.chat = "secret";
++  input.recent = [{ leaderboard: ["secret"] }];
++  expect(saveCard(input)).toBe(true);
++  expect(raw).not.toContain("secret");
++  const saved = readCard().match;
++  expect(saved.score).toEqual(chase.score);
++  expect(saved.firstInningsScore).toEqual(chase.firstInningsScore);
++  for (const name of ["batting", "firstInningsBatting"]) {
++    const { batters, teamName, strikerIndex, extras } = chase[name];
++    expect(saved[name]).toEqual({ batters, teamName, strikerIndex, extras });
++  }
++  expect(saved.cycle).toBe(chase.cycle);
++  expect(saved.phase).toBe("SECOND_INNINGS");
++  expect(saveCard(createMatch())).toBe(true);
++  expect(readCard().match.firstInningsBatting).toBeNull();
++});
++
++test("corrupt or unavailable storage cannot take down live play", () => {
++  for (const text of ["{", "null", '{"savedAt":1}', '{"savedAt":2,"match":{}}']) {
++    vi.stubGlobal("localStorage", { getItem: () => text });
++    expect(readCard()).toBeNull();
++  }
++  const fail = () => { throw Error("blocked"); };
++  vi.stubGlobal("localStorage", { getItem: fail, setItem: fail });
++  expect(saveCard(chase)).toBe(false);
++  expect(readCard()).toBeNull();
++});
++
++function worker() {
++  const handlers = {};
++  const self = {
++    addEventListener: (name, fn) => { handlers[name] = fn; },
++    location: { origin: "https://demo.test" }, clients: { claim: vi.fn() },
++  };
++  const caches = {
++    keys: async () => ["other-app", "krikbuzz-shell-old", "krikbuzz-shell-new"],
++    delete: vi.fn(), open: async () => ({ match: async path => "cached " + path }),
++  };
++  runInNewContext(readFileSync("client/src/sw.js","utf8"), {
++    self, caches, URL, shell: { version: "new", files: ["/","/assets/site.js"] },
++  });
++  return { handlers, caches, self };
++}
++
++test("the service worker ignores APIs, sockets, cross-origin URLs, private requests and writes", async () => {
++  const { handlers } = worker();
++  function route(path, options) {
++    let result = null;
++    handlers.fetch({ request: new Request(new URL(path, "https://demo.test"), options),
++      respondWith: promise => { result = promise; } });
++    return result;
++  }
++  for (const path of ["/api/auth/me", "/api/matches", "/ws", "/api/matches/demo/chat", "https://other.test/"])
++    expect(route(path)).toBeNull();
++  expect(route("/", { method:"POST" })).toBeNull();
++  expect(route("/", { headers:{ Authorization:"Bearer x" } })).toBeNull();
++  expect(await route("/?source=home")).toBe("cached /");
++  expect(await route("/assets/site.js")).toBe("cached /assets/site.js");
++});
++
++test("activation retires only old Krikbuzz shell caches", async () => {
++  const { handlers, caches, self } = worker();
++  let job;
++  handlers.activate({ waitUntil: task => { job = task; } });
++  await job;
++  expect(caches.delete).toHaveBeenCalledExactlyOnceWith("krikbuzz-shell-old");
++  expect(self.clients.claim).toHaveBeenCalledOnce();
++});
++
++test("both hibernating socket handlers acknowledge peer closure", async () => {
++  const { MatchCoordinator, ChatRoom } = await import("../server/src/index.js");
++  for (const handler of [MatchCoordinator, ChatRoom]) {
++    const close = vi.fn();
++    handler.prototype.webSocketClose({ close });
++    expect(close).toHaveBeenCalledExactlyOnceWith(1000, "Closed");
++  }
++});
+diff --git a/tests/persistence.test.js b/tests/persistence.test.js
+index 0e017b4..785fbf6 100644
+--- a/tests/persistence.test.js
++++ b/tests/persistence.test.js
+@@ -319,3 +319,68 @@ test("Ask quota survives restart, is per user and expires at 60 seconds", async
+   clock.mockReturnValue(61000);
+   expect((await ask("a")).status).toBe(200);
+ });
++
++test("recap commits once, survives a restart and rolls back with the closing ball", async () => {
++  await snapshot();
++  const read = async () => (await (await request("/demo/recaps")).json()).recaps;
++  for (let i=0; i<29; i++) await tick();
++  expect(await read()).toEqual([]);
++  vi.spyOn(storage, "setAlarm").mockRejectedValueOnce(new Error("alarm failed"));
++  await expect(tick()).rejects.toThrow("alarm failed");
++  expect(await read()).toEqual([]);
++  await coordinator.fetch(new Request("https://local/api/matches/demo/simulate", { method: "POST" }));
++  const rows = await read();
++  expect(rows).toHaveLength(1);
++  expect(rows[0]).toMatchObject({ innings:1, seq:30, cycle:1, mode:"scorebook" });
++  expect(rows[0].highlights).toHaveLength(3);
++  coordinator = new MatchCoordinator({ storage, getWebSockets: () => [] });
++  expect(await read()).toEqual(rows);
++  expect((await request("/demo/recaps", "POST")).status).toBe(405);
++});
++
++test("inference after broadcast can finish late without replacing the next match recap", async () => {
++  await snapshot();
++  for (let i=0; i<29; i++) await tick();
++  let resolve;
++  const AI = { run: async (_, input) => input.messages[0].content.startsWith("Edit a cricket")
++    ? new Promise(done => { resolve = done; }) : { response: "No runs added." } };
++  const work = [], frames = [];
++  coordinator = new MatchCoordinator({
++    storage, waitUntil: task => work.push(task),
++    getWebSockets: tag => [{ readyState:1, send: raw => frames.push([tag, JSON.parse(raw)]) }],
++  }, { AI });
++  await tick();
++  expect(frames[0][1].type).toBe("ball");
++  expect(frames[1][0]).toBe("recaps");
++  expect(frames[1][1].recaps[0].mode).toBe("scorebook");
++  const oldResult = resolve;
++  coordinator = new MatchCoordinator({ storage, getWebSockets: () => [] });
++  await tick(0.93);
++  for (let i=0; i<30; i++) await tick();
++  oldResult({ response:"3,2,1" });
++  await Promise.all(work);
++  expect(coordinator.recaps()).toMatchObject([
++    { cycle:2, innings:1, seq:61, mode:"scorebook" },
++    { cycle:1, innings:2, seq:31 },
++  ]);
++});
++
++test("verified summary replaces only the recap and is sent to opted-in viewers", async () => {
++  await snapshot();
++  for (let i=0; i<29; i++) await tick();
++  const frames = [], work = [];
++  const AI = { run: async (_, input) => input.messages[0].content.startsWith("Edit a cricket")
++    ? { response:"4,5,1" } : { response:"No runs added." } };
++  coordinator = new MatchCoordinator({
++    storage, waitUntil: task => work.push(task),
++    getWebSockets: tag => [{ readyState:1, send: raw => frames.push([tag, JSON.parse(raw)]) }],
++  }, { AI });
++  await tick();
++  await Promise.all(work);
++  const updates = frames.filter(([tag]) => tag === "recaps").map(([, frame]) => frame.recaps[0]);
++  expect(updates.map(r => r.mode)).toEqual(["scorebook", "workers-ai"]);
++  expect(updates[1].highlights).toEqual(["Wickets lost · 0", "Run rate · 0.00", "No runs off the bat"]);
++  expect(await history(29)).toEqual([frames[0][1]]);
++  coordinator = new MatchCoordinator({ storage, getWebSockets: () => [] });
++  expect(coordinator.recaps()).toEqual([updates[1]]);
++});

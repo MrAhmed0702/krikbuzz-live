@@ -74,6 +74,11 @@ export class ChatRoom {
     socket.close(1008, "Use HTTP to send chat");
   }
 
+  // Complete the peer-initiated close handshake before a viewer rejoins.
+  webSocketClose(socket) {
+    socket.close(1000, "Closed");
+  }
+
   webSocketError(socket) {
     socket.close(1011, "Chat disconnected");
   }

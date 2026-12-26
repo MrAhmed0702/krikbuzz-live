@@ -170,3 +170,13 @@ dialog .filters { flex-wrap:wrap }
 dialog .filters button { flex:1 1 86px }
 .prompt { color:#0a6043; background:#edf6e7; padding-inline:14px; margin-top:6px }
 .prompt:hover { background:#dbf2bf }
+.offline-state { margin:6px 6px 0; font-size:.8rem; color:#466057 }
+.saved { max-width:640px; margin:auto }
+.saved > div { padding:8px 4px }
+.recap { background:linear-gradient(135deg,#f5ffe5,#fff 60%); border-color:#cedfc2 }
+.recap .filters { flex-wrap:wrap; margin:12px 0 }
+.recap ol { margin:12px 0; max-height:none }
+.recap li { font-size:.88rem }
+.recap li b { border-radius:50%; background:#d5f3ac; display:grid; place-items:center; flex:0 0 26px; height:26px }
+.voice button { margin:10px 6px 6px 0; font-size:.83rem }
+.voice small { margin-top:4px }

@@ -10,11 +10,13 @@
     "dev": "vite",
     "dev:ai": "vite --mode hosted",
     "check:ai": "node scripts/check-ai.mjs",
+    "check:recap": "node scripts/check-recap.mjs",
     "setup:local": "node scripts/setup-local.mjs",
     "check:sockets": "node scripts/check-sockets.mjs",
     "test": "vitest run",
-    "build": "vite build",
+    "build": "vite build && node scripts/build-sw.mjs",
     "preview": "vite preview",
+    "preview:pwa": "wrangler dev --local --config wrangler.jsonc --assets dist/client --port 4173 --inspector-port 9298 --persist-to .wrangler/pwa",
     "check": "npm run test && npm run build"
   },
   "dependencies": {
