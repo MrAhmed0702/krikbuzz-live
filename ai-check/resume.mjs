@@ -1,5 +1,4 @@
-// Lesson 08A. Use from the repository root with the existing V3 files.
-// No argument previews the review locally. "live" resumes the experiment.
+// Preview the saved checkpoint by default so reviewing results cannot consume AI quota.
 import { readFileSync, writeFileSync, renameSync, copyFileSync, constants, existsSync } from 'node:fs'
 import { setTimeout as wait } from 'node:timers/promises'
 import { cases } from './cases.mjs'

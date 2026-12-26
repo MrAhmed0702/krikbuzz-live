@@ -1,8 +1,8 @@
-# Krikbuzz Live • Lesson 08A • Test the AI budget first
+# Krikbuzz Live • Workers AI feasibility benchmark
 
-**22 December 2026 · Offline checks passed. Version 3 · Full live evaluation pending.** Run this before wiring commentary into the backend. Nothing deploys or changes a route. Extract the archive into the project root, so this folder sits beside package.json. The only file added outside this folder is tests/ai-check.test.js. No scoring functions or new packages are required.
+This standalone benchmark measures commentary accuracy, chat moderation, match questions and estimated AI usage. It runs independently of the Worker. See the [reviewed feasibility results](../docs/AI-FEASIBILITY.md) for the completed evaluation and [checkpoint recovery](RESUME.md) for interrupted runs.
 
-## 1. Verify the fixtures offline
+## Offline fixture validation
 
 Run from the project root on Node 24 with the project's dependencies installed.
 
@@ -13,7 +13,7 @@ node ai-check/run.mjs offline
 
 On Linux or macOS use npm in place of npm.cmd. The offline preview prints the first over and four hypothetical budgets. Open reference.csv to read all 100 authored examples. They cover 36 dots, 22 singles, 10 twos, 2 threes, 11 fours, 5 sixes, 6 wickets, 4 wides and 4 no-balls. The examples agree with the event facts on review. This is a fixture check only. The mix is synthetic and should be compared with the simulator distribution later.
 
-## 2. Measure on the free account
+## Workers AI usage and latency
 
 Check [Workers AI usage](https://dash.cloudflare.com/) and record neurons used and the time. Use the free account, avoid concurrent AI jobs and keep both readings in one quota day. Day reset is 05:30 IST. Local inference calls use real quota. The live modes send only the synthetic system instruction and test input to Cloudflare. No expected answers or reference lines enter the prompt.
 
@@ -40,7 +40,7 @@ Record the dashboard again after usage settles. Compare the change to the increa
 
 **Authentication.** The runner uses the project's local Wrangler CLI for the selected account and current bearer token in memory. It sends the token only to the Cloudflare API. If signed out, use npx.cmd wrangler login locally. For multiple accounts, set CLOUDFLARE_ACCOUNT_ID to the free account locally. A local CLOUDFLARE_API_TOKEN with Workers AI permission and the account ID can also be used. Never paste credentials into chat or commit them. For HTTP 429, check quota and rate limits before resuming. After resolving an error repeat the command. An interrupted call may already have consumed quota.
 
-## 3. Review actual model outputs
+## Model output review
 
 Open results/run.json for the cases, outputs, usage, request timings and failures. results/summary.json contains the metrics. Both are ignored by Git. Results are local, so archive the folder before changing the prompts or attempting a fresh run.
 
@@ -54,7 +54,7 @@ node ai-check/run.mjs review
 
 This measures client-to-Cloudflare REST latency, including network and response parsing. It excludes the pause and review time. Timed-out attempts are recorded separately. A Worker binding, concurrent traffic and WebSocket delivery need separate deployment tests.
 
-## 4. Change the forecast without another AI call
+## Offline quota forecast
 
 ```sh
 node ai-check/run.mjs report 2.8 500 100 5 0
@@ -70,7 +70,9 @@ If the budget fails, shorten the prompt and retest. If allowed, compare a small 
 
 [Granite model and API](https://developers.cloudflare.com/workers-ai/models/granite-4.0-h-micro/) · [Pricing](https://developers.cloudflare.com/workers-ai/platform/pricing/) · [Rate limits](https://developers.cloudflare.com/workers-ai/platform/limits/)
 
-## Project documentation notes
+## Original benchmark notes · 22 December 2026
+
+**22 December 2026 · Offline checks passed. Version 3 · Full live evaluation pending.**
 
 Suggested README status for M5 and M6 — independent offline feasibility tests pass. Live quality, latency, usage and production integration remain unverified.
 

@@ -1,6 +1,6 @@
-# Krikbuzz Live • Resume the 22 December retest
+# Krikbuzz Live • Benchmark checkpoint recovery
 
-Extract into the Krikbuzz-live root alongside the existing V3 files, retest.mjs and ai-check/results/retest.json. Keep your current results. Run one process at a time from the project root.
+Resume the 22 December retest from the existing `ai-check/results/retest.json` checkpoint. Keep the version 3 baseline intact. Run only one process at a time from the repository root to avoid concurrent writes to the same checkpoint.
 
 ```sh
 node ai-check/resume.mjs live

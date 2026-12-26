@@ -35,9 +35,9 @@ The local build passed **388 tests** and both builds using Node.js 24.
 
 | Test suite | Passed | What it checks |
 |---|---:|---|
-| [Release checks](tests/lesson19.test.js) | 23 | Innings and result lookups, guarded paraphrases, refusals and bounded JSON input |
-| [Offline and recaps](tests/lesson18.test.js) | 15 | Public scorecard projection, storage failures, cache isolation, validated selections and short chases |
-| [Grounded AI](tests/lesson16.test.js) | 44 | Ask fixtures, commentary validation, cache reuse, malformed outputs, moderation and delayed responses with a model double |
+| [Match questions and request limits](tests/match-questions-and-request-limits.test.js) | 23 | Innings and result lookups, guarded paraphrases, refusals and bounded JSON input |
+| [Offline scorecard and recaps](tests/offline-scorecard-and-recaps.test.js) | 15 | Public scorecard storage, cache isolation, recap validation, short chases and WebSocket closure |
+| [Grounded AI](tests/grounded-ai.test.js) | 44 | Ask fixtures, commentary validation, cache reuse, malformed outputs, moderation and delayed responses with a model double |
 | [Chat](tests/chat.test.js) | 30 | Moderation fixtures, authorization, input limits, concurrent posting, recovery, retention and simulated hosted failures |
 | [Predictions](tests/predictions.test.js) | 6 | Exact and adjacent scoring, boundaries and migration |
 | [Accounts](tests/accounts.test.js) | 6 | Registration, login, token verification, role enforcement, session expiry, logout and throttling |

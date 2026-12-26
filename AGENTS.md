@@ -1,6 +1,6 @@
 # Krikbuzz Live development guide
 
-This is a solo learning project. Help the developer understand and review each change.
+Explain the reasoning behind each change so the maintainer can review its impact on the match centre.
 
 ## Scope and approach
 

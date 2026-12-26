@@ -5,8 +5,7 @@ import { cases as originalCases } from './cases.mjs'
 import { connect } from './cloudflare.mjs'
 import { grade, report, model, forecast, tasks } from './metrics.mjs'
 
-// Lesson 08A. Run from the root with node ai-check/retest.mjs pilot.
-// This experiment only changes commentary and moderation. Keep the V3 files.
+// Only commentary and moderation prompts changed. Reuse matching Ask results from the V3 baseline.
 const pilotIds = ['C1','C6','C17','C58','M-allow-1','M-block-1']
 const cases = originalCases.map(item=>{
   if (item.task==='commentary') return {...item,
