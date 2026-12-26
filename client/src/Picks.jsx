@@ -4,7 +4,7 @@ import { target } from "../../server/src/predictions.js";
 const api = "/api/matches/demo/";
 export default function Picks({ match, recent, session, status, signIn }) {
   const [data, setData] = useState(null);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(session?.user.role === "fan");
   const [failure, setFailure] = useState("");
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
@@ -13,9 +13,15 @@ export default function Picks({ match, recent, session, status, signIn }) {
   const next = target(match, recent.at(-1));
   const update = recent.findLast(b => b.leaderboard && b.scoringVersion === 2);
   const token = fan?.token;
+  const mine = data?.cycle === match.cycle ? data.mine : [];
+  // Public standings already arrive on the match socket. Only a fan with a
+  // pending pick for a finished over needs a fresh private points breakdown.
+  const settlement = mine.some(p => p.state === "pending" && update &&
+    (p.innings < update.innings || (p.innings === update.innings && p.over <= update.over) ||
+      match.phase === "COMPLETE")) ? update.seq : null;
 
   useEffect(() => {
-    if (status === "Offline") return;
+    if (!token || status !== "Live") return;
     setLoading(true);
     setFailure("");
     const abort = new AbortController();
@@ -34,7 +40,11 @@ export default function Picks({ match, recent, session, status, signIn }) {
       if (!abort.signal.aborted) setLoading(false);
     });
     return () => abort.abort();
-  }, [token, revision, status, update?.seq, match.cycle]);
+  }, [token, revision, status]);
+
+  useEffect(() => {
+    if (settlement != null) refresh(n => n + 1);
+  }, [settlement]);
 
   async function submit(bucket) {
     if (busy || loading || failure || status !== "Live") return;
@@ -52,10 +62,9 @@ export default function Picks({ match, recent, session, status, signIn }) {
     finally { setLoading(true); setBusy(false); refresh(n => n + 1); }
   }
 
-  const mine = data?.mine ?? [];
   const saved = mine.find(p => p.innings === next?.innings && p.over === next?.over);
-  useEffect(() => { setNotice(""); }, [next?.innings, next?.over]);
-  const leaders = update?.leaderboard ?? data?.leaderboard ?? [];
+  useEffect(() => { setNotice(""); }, [match.cycle, next?.innings, next?.over]);
+  const leaders = update?.leaderboard ?? (data?.cycle === match.cycle ? data.leaderboard : []);
 
   function pickStatus() {
     if (busy) return "Saving pick…";
@@ -92,6 +101,6 @@ export default function Picks({ match, recent, session, status, signIn }) {
     {leaders.length ? <ol>{leaders.map((row,i) => <li key={row.id}>
       <b>{i+1}</b><span className="detail">{row.name}{fan?.user.id === row.id && " (you)"}</span>
       <small>{row.correct}/{row.played} correct</small><b>{row.points} pts</b>
-    </li>)}</ol> : data && !failure && !loading && <p className="empty">Standings appear after the first pick settles.</p>}
+    </li>)}</ol> : !failure && !loading && <p className="empty">Standings appear after the first pick settles.</p>}
   </section>;
 }

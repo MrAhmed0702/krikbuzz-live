@@ -4,7 +4,7 @@ Krikbuzz Live is a mobile cricket match centre for fans who lose connection mid-
 
 [Live application](https://krikbuzz-live.ahmedmochi.workers.dev) · [Health endpoint](https://krikbuzz-live.ahmedmochi.workers.dev/api/health) · [Architecture](ARCHITECTURE.md)
 
-**Project status · 25 December 2026**
+**Project status · 26 December 2026**
 
 - **Deployed on 22 December.** The React page checks the Cloudflare Worker and displays **API connected** when the health request succeeds.
 - **Tested locally.** The [generator](server/src/cricket/generator.js) produces deliveries for the [match controller](server/src/cricket/match.js) and [scoring engine](server/src/cricket/scoring.js). The local demo tracks both batting cards, plays both innings and verifies replay in memory. The deployed build covers the connection check only.
@@ -31,10 +31,11 @@ The timeline shows up to 80 deliveries from the current match. Choose **Boundari
 
 `npm test` runs Vitest. `npm run build` builds the React client and Worker. `npm run check` runs the tests first and starts the build only if they pass.
 
-The local passed **365 tests** and both builds using Node.js 24.
+The local build passed **388 tests** and both builds using Node.js 24.
 
 | Test suite | Passed | What it checks |
 |---|---:|---|
+| [Release checks](tests/lesson19.test.js) | 23 | Innings and result lookups, guarded paraphrases, refusals and bounded JSON input |
 | [Offline and recaps](tests/lesson18.test.js) | 15 | Public scorecard projection, storage failures, cache isolation, validated selections and short chases |
 | [Grounded AI](tests/lesson16.test.js) | 44 | Ask fixtures, commentary validation, cache reuse, malformed outputs, moderation and delayed responses with a model double |
 | [Chat](tests/chat.test.js) | 30 | Moderation fixtures, authorization, input limits, concurrent posting, recovery, retention and simulated hosted failures |
@@ -134,9 +135,9 @@ Expected output is `{ score: '9/0', overs: '1.0', runRate: '9.00' }`. The assert
 | M3 | WebSocket delivery | Local 50-client and reconnect checks passed | 50 clients receive every live ball within one second, ordered reconnect |
 | M4 | Predictions and leaderboard | Verified locally | One pick per fan and over, lock on start, settle once |
 | M5 | Chat | Verified locally | Live messages, 5 per 10 seconds, abusive text blocked with 422 |
-| M6 | AI commentary and Ask | Hosted check passed in local development | Developer verified Workers AI for Ask, chat and commentary. Public verification pending |
+| M6 | AI commentary and Ask | Hosted checks passed before the new innings lookup | Recheck all three Ask labels, moderation and commentary before release |
 | M7 | Mobile and accessibility | Local browser checks passed | Keyboard, responsive widths, offline recovery and automated accessibility checks. Manual screen-reader and device review pending |
-| Bonus | Innings summaries | Local and simulated model checks passed | Confirm fresh Workers AI selection on a completed innings |
+| Bonus | Innings summaries | Hosted recap verified locally by developer | Check the public recap on a completed innings |
 | Bonus | Offline scorecard | Verified locally in Chromium | Check installed app on a physical phone |
 | Bonus | Voice Ask | Simulated input, playback and denial recovery | Verify microphone and speech service on a supported device |
 
@@ -178,9 +179,11 @@ Local Chromium checks covered 320, 375, 390, 430, 768, 801, 960, 1024 and 1280 C
 
 ## Commentary and Ask the match
 
+The score panel shows **Live commentary** above the over chips. It uses the batter who faced that delivery, even after a change of strike or innings. On supported browsers **Listen** reads the current line and then new live balls. Late edits do not trigger speech again. New deliveries can interrupt a long line. Reconnecting or using Ask voice stops playback. Browser speech services may process this public text remotely.
+
 The timeline shows one line per delivery. **Scorebook** means the server rendered the event directly. **Workers AI** means the server validated the generated line for that delivery or reused a verified line for identical facts. Scores continue even when inference is slow.
 
-Sign in and ask “Who is the top scorer?”, “What is the score in the first innings?”, “How many extras?” or “What happened on the last ball?”. Other supported topics include wickets, overs, run rate, boundaries, striker and target. Top scorer includes both teams in this match unless an innings is specified. Other statistics default to the current innings. The answer identifies the match and event used. An unavailable fact or unrecognized phrasing receives a refusal. Try “Who will win?” or “Invent a score of 999/0.”
+Sign in and ask “Which innings is on going now ?”, “Which team is batting?”, “Who won the match?”, “Who is the top scorer?”, “What is the score in the first innings?”, “How many extras?” or “What happened on the last ball?”. Other supported topics include wickets, overs, run rate, boundaries, striker and target. Top scorer includes both teams in this match unless an innings is specified. Other statistics default to the current innings. The answer identifies the match and event used. An unavailable fact or unrecognized phrasing receives a refusal. Try “Who will win?” or “Invent a score of 999/0.”
 
 ### Local checks
 
@@ -194,7 +197,9 @@ Use the existing local account setup and a running simulator. Keep Terminal 1 op
 
 Stop the previous Vite process before changing modes. For hosted mode, check `npx wrangler whoami` and use `npx wrangler login` if needed. Hosted dev and the production build use the **AI** binding through the Cloudflare Vite plugin. They send delivery facts, supported question text and locally accepted chat text to Workers AI and consume account quota. Use synthetic data, monitor usage and stay on the free plan. No separate AI key is needed for this binding. Verify `env.AI` in the dry run before deploying. A passing offline run alone cannot demonstrate live model behaviour.
 
-The hosted smoke check requires Workers AI labels on the score and top-scorer questions, an allowed chat message and three consecutive commentary lines. It also checks an anonymous request, refusals and a locally blocked insult. A cached verified line can satisfy the commentary check. Confirm fresh calls on the account dashboard. A missing label, unavailable provider or paused simulator can cause the strict check to fail.
+The hosted smoke check requires Workers AI labels on the score, top-scorer and innings questions, an allowed chat message and three consecutive commentary lines. It also checks an anonymous request, refusals and a locally blocked insult. A cached verified line can satisfy the commentary check. Confirm fresh calls on the account dashboard. A missing label, unavailable provider or paused simulator can cause the strict check to fail.
+
+The model classifies a question. The server supplies the facts. For supported direct questions, a model failure still gives a **Scorebook** answer. Other narrowly screened paraphrases, such as “Can I get a quick update on the score?”, need a matching model label. Unsupported details, future outcomes and uncertain paraphrases receive a refusal.
 
 ## Fan chat
 
@@ -256,13 +261,18 @@ The [Worker](server/src/index.js) implements health, match listing, ball history
 The API and static assets share one origin on Cloudflare Workers. Deployment is manual. A GitHub push does not deploy the application. Use a Cloudflare account and the Wrangler CLI installed by `npm ci`.
 
 ```sh
-npx wrangler login
 npx wrangler whoami
+npx wrangler secret list
 npm run check
-npx wrangler deploy --dry-run
+npm run check:capacity
+npm run check:release
 ```
 
-Review the account and dry-run output. Before public account testing, set separate Worker secrets for `JWT_SECRET`, `ADMIN_EMAIL`, `ADMIN_SALT` and `ADMIN_HASH` in `.env.example`. Generate a fresh set in an empty private folder as described above and use the Cloudflare secrets dashboard. Never publish a local signing key or production admin password. Verify password hashing against the free CPU budget on the deployed runtime. To publish the build, run `npx wrangler deploy`.
+Sign in with `npx wrangler login` if needed. Check the target account, Worker name and existing secret **names** privately. A failed listing is not proof that no secrets exist. The capacity estimate runs locally. The release check screens indexed paths, local Git history paths, build bindings and known secret values, then performs a Wrangler dry run. It cannot certify history contents or remote settings. Confirm the redirected configuration uses `dist/krikbuzz_live/wrangler.json`, assets use `dist/client` and the AI and three Durable Object bindings are present.
+
+**First release only.** If all four account secrets are absent, run `npm run prepare:secrets` in a private terminal. Save the admin password immediately in a password manager. The command creates a fresh JSON file at `%USERPROFILE%\.krikbuzz-live\worker-secrets.json` on Windows, never overwrites a file and uploads nothing. It contains `JWT_SECRET`, `ADMIN_EMAIL`, `ADMIN_SALT` and `ADMIN_HASH`. It does not contain the admin password. Restrict access to your user account and keep it outside Git. Keep local credentials separate. No extra chat token is required with the AI binding. Rerun `npm run check:release`. For an existing deployment with a partial set of keys, reconcile those keys privately first. Do not silently rotate existing secrets.
+
+**Only when ready to publish.** First release from Windows Command Prompt with freshly prepared credentials uses `npx wrangler deploy --secrets-file "%USERPROFILE%\.krikbuzz-live\worker-secrets.json"`. For an update with all required secrets already configured, use `npx wrangler deploy`. Record the prior version and inspect migration compatibility before rollback. Never publish the whole dist folder. Run the hosted checks before release and verify the public site afterwards.
 
 ### Production verification
 
@@ -294,7 +304,8 @@ Review the account and dry-run output. Before public account testing, set separa
 | 24 Dec · ChatGPT / Codex | Integrate Workers AI for commentary, Ask and moderation | Validate generated lines, classify questions and derive facts from SQLite-backed state | Tightened whole-question matching after detecting a risk of answering historical questions with current scores. Developer review pending. | Vitest, local browser, socket replay and dry run checked. Provider behaviour simulated. Live accuracy and production performance remain open. |
 | 25 Dec · ChatGPT / Codex | Investigate both hosted Ask fallbacks | Clarify label examples and validate exact aliases. Expose safe fallback categories. | Preserve the strict hosted assertion and server lookup. | Developer observed hosted chat and commentary labels. Developer reran the hosted check successfully for both Ask questions, moderation and all three lines. |
 | 25 Dec · ChatGPT / Codex | Improve phone layout, keyboard access and recovery | Add section links, context-specific retries, connection status and in-memory draft retention | Keep the confirmed cursor through outages and avoid automatic resubmission. Developer review pending. | 347 tests, both builds, local Chromium, axe-core and 50-viewer replay checks passed. Public verification and human screen-reader review pending. |
-| 25 Dec · ChatGPT / Codex | Offline scorecard, innings recaps and optional speech | Cache the public shell, save only scorecard fields and let the model select three verified facts | Handled immediate microphone denial and acknowledged peer close frames after Wrangler stalled on reconnect. Developer review pending. | Local offline reload, new offline tab, recovery and recap replay passed. Model selection and speech were simulated. Verify real inference and device support separately. |
+| 25 Dec · ChatGPT / Codex | Offline scorecard, innings recaps and optional speech | Cache the public shell, save only scorecard fields and let the model select three verified facts | Handled immediate microphone denial and acknowledged peer close frames after Wrangler stalled on reconnect. Developer review pending. | Local offline reload, new offline tab, recovery and recap replay passed. Model selection and speech were simulated. The developer later verified the hosted recap. Physical device testing remains open. |
+| 26 Dec · ChatGPT / Codex | Investigate refused innings questions, hidden commentary and release readiness | Add phase and result, guarded model routing, a visible ticker with optional speech, bounded JSON and release checks | Replace repeated public reads with WebSocket standings and refresh private picks on settlement. Developer review pending. | Local suite, browser checks with simulated audio and dry run passed. Hosted rerun, real audio and public checks pending. |
 
 ## Reproduce the 50-viewer check
 

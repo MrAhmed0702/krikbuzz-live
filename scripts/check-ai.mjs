@@ -30,7 +30,9 @@ token = fan.token;
 try {
   const score = await ask("What is the score?");
   const leaders = await ask("Who is the top scorer?");
-  for (const result of [score, leaders]) {
+  const phase = await ask("Which innings is on going now ?");
+  assert.match(phase.answer, /innings is in progress|match is over/);
+  for (const result of [score, leaders, phase]) {
     assert(result.answer && Number.isSafeInteger(result.source.seq));
     if (result.fallbackReason) console.warn("Ask fallback:", result.fallbackReason);
     console.log(result.mode, result.answer, "at #" + result.source.seq);
@@ -58,7 +60,7 @@ try {
   });
   if (hosted) {
     assert.equal(chat.moderation, "workers-ai", "Hosted chat check failed");
-    assert([score, leaders].every(result => result.mode === "workers-ai"), "Ask used a fallback");
+    assert([score, leaders, phase].every(result => result.mode === "workers-ai"), "Ask used a fallback");
     assert(balls.slice(0,3).every(b => b.commentarySource === "workers-ai"), "Commentary used a fallback");
   }
   console.log(hosted ? "Hosted checks passed" : "Functional checks passed. Hosted coverage not required in this mode.");

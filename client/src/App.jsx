@@ -1,3 +1,4 @@
+import Listen from "./Listen.jsx";
 import Recaps from "./Recaps.jsx";
 import { readCard, saveCard } from "./offline.js";
 import Ask from "./Ask.jsx";
@@ -26,7 +27,27 @@ function Chip({ ball }) {
   return <span className={"chip " + style} role="img" title={title} aria-label={title}>{label}</span>;
 }
 
-function Score({ match, recent = [], saved = false }) {
+function batterFor(ball, match) {
+  const card = ball.teamId === match.batting.teamId ? match.batting : match.firstInningsBatting;
+  return card?.batters.find(b => b.id === ball.strikerId);
+}
+
+function Commentary({ ball, match, live }) {
+  const batter = ball && batterFor(ball, match);
+  return <section className="commentary" aria-label="Match commentary">
+    <div className="row">
+      <h3 className="label">{live ? "Live commentary" : "Last commentary"}</h3>
+      <Listen ball={ball} live={live} />
+    </div>
+    {ball ? <>
+      <p><strong>{batter?.name ?? "Batter"}</strong> · {ball.commentary || outcome(ball)[1]}</p>
+      <small>{ball.commentarySource === "workers-ai" ? "Workers AI" : "Scorebook"}
+        {" · "}Inn {ball.innings} · Over {ball.over} · #{ball.seq} · {getScoreboard(ball.score).score}</small>
+    </> : <p>Waiting for the first delivery.</p>}
+  </section>;
+}
+
+function Score({ match, recent = [], saved = false, live }) {
   const board = getScoreboard(match.score);
   const target = getTarget(match);
   const remaining = match.oversPerInnings * 6 - match.score.legalBalls;
@@ -49,6 +70,7 @@ function Score({ match, recent = [], saved = false }) {
     <p className="chase">{results[getMatchResult(match)] ?? (target
       ? "Mumbai need " + (target - match.score.totalRuns) + " from " + remaining + " balls"
       : "Mumbai Strikers will bat second")}</p>
+    {!saved && <Commentary ball={latest} match={match} live={live} />}
     {!saved && <div className="over">
       <span className="label">{last ? "Over " + last.over + " · Inn " + last.innings : "First ball due"}</span>
       {over.map(ball => <Chip key={ball.seq} ball={ball} />)}
@@ -85,8 +107,7 @@ function Timeline({ recent, match }) {
     {!shown.length && <p className="empty" role="status">{!recent.length ? "Waiting for the first delivery." : "No " + filter.toLowerCase() + " in the last " + recent.length + " deliveries."}</p>}
     {shown.length > 0 && <ol tabIndex={0} aria-label="Latest 80 deliveries in this match">
       {shown.toReversed().map(ball => {
-        const card = ball.teamId === match.batting.teamId ? match.batting : match.firstInningsBatting;
-        const batter = card?.batters.find(b => b.id === ball.strikerId);
+        const batter = batterFor(ball, match);
         const board = getScoreboard(ball.score);
         return <li key={ball.seq}>
           <div className="stamp">{board.overs}<small>#{ball.seq}</small></div>
@@ -203,7 +224,7 @@ export default function App() {
       {match ? <div className="layout">
         <div className="stack">
           <div>
-            <Score {...view} />
+            <Score {...view} live={live} />
             {import.meta.env.PROD && live && <OfflineStatus match={match} />}
           </div>
           <Timeline {...view} />
@@ -214,7 +235,7 @@ export default function App() {
           </section>
         </div>
         <div className="stack">
-          <Picks signIn={signIn} key={match.cycle + (session?.user.id ?? "guest")} {...view} session={session} status={status} />
+          <Picks signIn={signIn} key={"picks-" + (session?.user.id ?? "guest")} {...view} session={session} status={status} />
           <Ask signIn={signIn} key={session?.user.id ?? "guest"} session={session} offline={offline} />
           <Chat signIn={signIn} session={session} offline={offline} />
         </div>

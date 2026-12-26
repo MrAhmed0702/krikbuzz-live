@@ -4,6 +4,7 @@ export default function Voice({ disabled, setQuestion, answer }) {
   const Recognizer = window.SpeechRecognition || window.webkitSpeechRecognition;
   const speech = window.speechSynthesis;
   const current = useRef(null);
+  const reading = useRef(null);
   const [listening, setListening] = useState(false);
   const [speaking, setSpeaking] = useState(false);
   const [message, setMessage] = useState("");
@@ -16,11 +17,12 @@ export default function Voice({ disabled, setQuestion, answer }) {
       const mic = current.current;
       current.current = null;
       mic?.abort();
-      speech?.cancel();
+      if (reading.current) { reading.current = null; speech?.cancel(); }
     };
   }, [disabled, speech, answer]);
 
   function listen() {
+    window.dispatchEvent(new Event("krikbuzz:ask-voice"));
     if (listening) {
       const mic = current.current;
       current.current = null;
@@ -61,7 +63,9 @@ export default function Voice({ disabled, setQuestion, answer }) {
   }
 
   function read() {
+    window.dispatchEvent(new Event("krikbuzz:ask-voice"));
     if (speaking) {
+      reading.current = null;
       speech.cancel();
       setSpeaking(false);
       return;
@@ -69,11 +73,16 @@ export default function Voice({ disabled, setQuestion, answer }) {
     try {
       const line = new SpeechSynthesisUtterance(answer);
       line.lang = "en-IN";
-      line.onend = () => setSpeaking(false);
-      line.onerror = () => { setSpeaking(false); setMessage("Audio playback unavailable."); };
+      reading.current = line;
+      line.onend = line.onerror = event => {
+        if (reading.current !== line) return;
+        reading.current = null;
+        setSpeaking(false);
+        if (event.type === "error") setMessage("Audio playback unavailable.");
+      };
       setSpeaking(true);
       speech.speak(line);
-    } catch { setSpeaking(false); setMessage("Audio playback unavailable."); }
+    } catch { reading.current = null; setSpeaking(false); setMessage("Audio playback unavailable."); }
   }
 
   if (!Recognizer && !speech) return null;

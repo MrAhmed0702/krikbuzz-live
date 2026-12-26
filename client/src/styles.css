@@ -180,3 +180,10 @@ dialog .filters button { flex:1 1 86px }
 .recap li b { border-radius:50%; background:#d5f3ac; display:grid; place-items:center; flex:0 0 26px; height:26px }
 .voice button { margin:10px 6px 6px 0; font-size:.83rem }
 .voice small { margin-top:4px }
+
+.commentary { padding:14px clamp(16px,4vw,26px); background:#e8f6d7; color:#113e32 }
+.commentary .row { flex-wrap:wrap; gap:4px }
+.commentary .label { color:#195b39 }
+.commentary p { margin:5px 0 2px; line-height:1.4; overflow-wrap:anywhere }
+.commentary small { font-size:.78rem; color:#375749 }
+.commentary button { border:1px solid #74957c; font-size:.84rem; padding:6px 14px }

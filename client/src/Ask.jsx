@@ -1,7 +1,7 @@
 import Voice from "./Voice.jsx";
 import { useState } from "react";
 
-const prompts = ["Who is the top scorer?", "What is the run rate?", "How many extras?"];
+const prompts = ["Who is the top scorer?", "What is the run rate?", "Which innings is going on?"];
 
 export default function Ask({ session, offline, signIn }) {
   const [question, setQuestion] = useState("");
@@ -28,7 +28,7 @@ export default function Ask({ session, offline, signIn }) {
 
   return <section id="ask" tabIndex={-1} className="panel card ask" aria-labelledby="ask-title">
     <h2 id="ask-title">Ask the match</h2>
-    <p className="note">Ask about the score, batters, target or last delivery. Answers use recorded play.</p>
+    <p className="note">Ask about the innings, score, batters, target or last delivery. Answers use recorded play.</p>
     {!session ? <button className="prompt" onClick={signIn}>Sign in to ask a question</button> : <>
       <div className="suggestions">
         {prompts.map(prompt => <button key={prompt} type="button" disabled={offline || busy}
@@ -47,6 +47,7 @@ export default function Ask({ session, offline, signIn }) {
         {result?.answer && <div className="answer">
           <small>{result.question}</small>
           <b>{result.answer}</b>
+          {result.mode === "refused" && <small>Try a suggestion above or ask “What happened on the last ball?”</small>}
           <small>Match {result.source.cycle} · {result.source.innings === "match" ? "Both teams" : "Innings " + result.source.innings}
             {" · Event #" + result.source.seq} · {result.mode === "workers-ai" ? "AI + scorebook" :
               result.mode === "refused" ? "Unsupported" : "Scorebook"}</small>

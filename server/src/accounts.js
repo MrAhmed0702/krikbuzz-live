@@ -1,3 +1,4 @@
+import { readJson } from "./read-json.js";
 import { SignJWT, jwtVerify, base64url } from "jose";
 
 const headers = { "Cache-Control": "no-store" };
@@ -146,17 +147,8 @@ export class Accounts {
     ) {
       return reply({ error: "Send JSON." }, 415);
     }
-    if (Number(request.headers.get("content-length")) > 4096)
-      return reply({ error: "Request too large." }, 413);
-    let body;
-    try {
-      const bytes = await request.bytes();
-      if (bytes.length > 4096)
-        return reply({ error: "Request too large." }, 413);
-      body = JSON.parse(new TextDecoder().decode(bytes));
-    } catch {
-      return reply({ error: "Invalid JSON." }, 400);
-    }
+    const { value: body, error, status } = await readJson(request);
+    if (error) return reply({ error }, status);
     const email =
       typeof body?.email === "string" ? body.email.trim().toLowerCase() : "";
     const name = typeof body?.name === "string" ? body.name.trim() : "";

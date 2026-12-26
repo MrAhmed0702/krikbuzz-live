@@ -1,3 +1,4 @@
+import { readJson } from "./read-json.js";
 export { ChatRoom } from "./chat.js";
 export { Accounts } from "./accounts.js";
 export { MatchCoordinator } from "./match-coordinator.js";
@@ -40,24 +41,9 @@ export default {
         if (chat && user.role !== "fan") return Response.json({ error: "Fans only." }, { status: 403 });
         if (!/^application\/json(?:;|$)/i.test(request.headers.get("Content-Type") ?? ""))
           return Response.json({ error: "Send JSON." }, { status: 415 });
-        let text;
-        try {
-          const reader = request.body.getReader();
-          const decoder = new TextDecoder("utf-8", { fatal: true });
-          let size = 0, body = "";
-          while (true) {
-            const { value, done } = await reader.read();
-            if (done) break;
-            size += value.byteLength;
-            if (size > 4096) {
-              reader.cancel().catch(() => {});
-              return Response.json({ error: "Request too large." }, { status: 413 });
-            }
-            body += decoder.decode(value, { stream: true });
-          }
-          const input = JSON.parse(body + decoder.decode());
-          text = ask ? input?.question : input?.text;
-        } catch { return Response.json({ error: "Invalid JSON." }, { status: 400 }); }
+        const { value, error, status } = await readJson(request);
+        if (error) return Response.json({ error }, { status });
+        const text = ask ? value?.question : value?.text;
         if (ask) {
           if (typeof text !== "string" || !text.trim() || text.length > 240)
             return Response.json({ error: "Enter a question of 1–240 characters." }, { status: 400 });
@@ -74,8 +60,9 @@ export default {
         if (predict && user.role !== "fan") return Response.json({ error: "Fans only." }, { status: 403 });
         let pick;
         if (predict) {
-          try { pick = await request.json(); }
-          catch { return Response.json({ error: "Invalid JSON." }, { status: 400 }); }
+          const { value, error, status } = await readJson(request);
+          if (error) return Response.json({ error }, { status });
+          pick = value;
         }
         return env.MATCHES.getByName("demo").fetch(new Request(request.url, {
           method: "POST", body: JSON.stringify({ user, pick }),
