@@ -31,7 +31,7 @@ The timeline shows up to 80 deliveries from the current match. Choose **Boundari
 
 `npm test` runs Vitest. `npm run build` builds the React client and Worker. `npm run check` runs the tests first and starts the build only if they pass.
 
-The local Lesson 18 revision passed **365 tests** and both builds using Node.js 24.
+The local passed **365 tests** and both builds using Node.js 24.
 
 | Test suite | Passed | What it checks |
 |---|---:|---|
@@ -141,7 +141,7 @@ Expected output is `{ score: '9/0', overs: '1.0', runRate: '9.00' }`. The assert
 | Bonus | Voice Ask | Simulated input, playback and denial recovery | Verify microphone and speech service on a supported device |
 
 
-## Lesson 18 · Offline scorecard, innings recaps and voice
+## Offline scorecard, innings recaps and voice
 
 ### Test the installable build
 
@@ -162,7 +162,7 @@ For a local check run `npm run check:recap -- http://localhost:4173` in another 
 
 Sign in and open **Ask**. Where supported, press **Voice input**, allow microphone access and say “Who is the top scorer?” Review or edit the transcript and press **Ask**. **Read answer** speaks the returned answer. Recognition and playback support vary independently. English (India) is requested. The browser may send audio or text to a speech service. The app sends only the submitted question to the existing Ask API. No recording is saved by the app. Typing remains available when speech is absent or denied.
 
-## Lesson 17 · Using the match centre
+## Using the match centre
 
 The compact score and six section links stay visible in portrait view. **Score** shows the match, **Balls** filters the timeline, **Card** shows batting figures and **Picks** includes the leaderboard. **Ask** and **Chat** keep separate inputs. Each sign-in prompt opens the same account dialog.
 
@@ -176,7 +176,7 @@ The compact score and six section links stay visible in portrait view. **Score**
 
 Local Chromium checks covered 320, 375, 390, 430, 768, 801, 960, 1024 and 1280 CSS pixels. Automated axe-core scans covered selected guest, signed-in, loading, dialog and error states. These checks do not establish full WCAG conformance.
 
-## Lesson 16 · Commentary and Ask the match
+## Commentary and Ask the match
 
 The timeline shows one line per delivery. **Scorebook** means the server rendered the event directly. **Workers AI** means the server validated the generated line for that delivery or reused a verified line for identical facts. Scores continue even when inference is slow.
 

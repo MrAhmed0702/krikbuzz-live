@@ -22,3 +22,5 @@ coverage/
 *.pfx
 *.p12
 Thumbs.db
+
+*.patch
