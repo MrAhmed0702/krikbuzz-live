@@ -7,8 +7,15 @@ const reply = (value, status = 200) =>
 const denied = () => reply({ error: "Please sign in again." }, 401);
 const utf8 = new TextEncoder();
 const lifetime = 3600;
+export const PASSWORD_HASH_ITERATIONS = 100_000;
 
-export async function passwordHash(password, salt) {
+export async function passwordHash(
+  password,
+  salt,
+  { iterations = PASSWORD_HASH_ITERATIONS } = {},
+) {
+  if (iterations !== PASSWORD_HASH_ITERATIONS)
+    throw new RangeError("Unsupported password hashing iteration count.");
   const key = await crypto.subtle.importKey(
     "raw",
     utf8.encode(password),
@@ -20,7 +27,7 @@ export async function passwordHash(password, salt) {
     {
       name: "PBKDF2",
       salt: base64url.decode(salt),
-      iterations: 600000,
+      iterations,
       hash: "SHA-256",
     },
     key,

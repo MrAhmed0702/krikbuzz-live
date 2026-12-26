@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 
-async function request(path, token, body) {
+export async function request(path, token, body) {
   const response = await fetch(path, {
     method: path.endsWith("/me") ? "GET" : "POST",
     signal: AbortSignal.timeout(10000),
@@ -10,8 +10,23 @@ async function request(path, token, body) {
     },
     body: body && JSON.stringify(body),
   });
-  const data = await response.json();
-  if (!response.ok) throw Object.assign(new Error(data.error || "Request failed."), { status: response.status });
+  let data;
+  try {
+    data = await response.json();
+  } catch {
+    data = null;
+  }
+  if (!response.ok) {
+    const message =
+      response.status >= 500
+        ? "Server error. Please try again."
+        : typeof data?.error === "string"
+          ? data.error
+          : "Request failed.";
+    throw Object.assign(new Error(message), { status: response.status });
+  }
+  if (!data || typeof data !== "object" || Array.isArray(data))
+    throw Object.assign(new Error("Unexpected server response."), { status: response.status });
   return data;
 }
 

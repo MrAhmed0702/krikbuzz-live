@@ -15,6 +15,7 @@
     "check:release": "node scripts/check-release.mjs && wrangler deploy --dry-run",
     "check:capacity": "node scripts/check-capacity.mjs",
     "setup:local": "node scripts/setup-local.mjs",
+    "migrate:production-credentials": "node scripts/migrate-production-credentials.mjs",
     "check:sockets": "node scripts/check-sockets.mjs",
     "test": "vitest run",
     "build": "vite build && node scripts/build-sw.mjs",

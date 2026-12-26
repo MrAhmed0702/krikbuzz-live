@@ -40,7 +40,7 @@ The local build passed **388 tests** and both builds using Node.js 24.
 | [Grounded AI](tests/grounded-ai.test.js) | 44 | Ask fixtures, commentary validation, cache reuse, malformed outputs, moderation and delayed responses with a model double |
 | [Chat](tests/chat.test.js) | 30 | Moderation fixtures, authorization, input limits, concurrent posting, recovery, retention and simulated hosted failures |
 | [Predictions](tests/predictions.test.js) | 6 | Exact and adjacent scoring, boundaries and migration |
-| [Accounts](tests/accounts.test.js) | 6 | Registration, login, token verification, role enforcement, session expiry, logout and throttling |
+| [Accounts](tests/accounts.test.js) | 10 | Registration and login, Worker-compatible hashing, private password material, sanitized failures, role enforcement, sessions and throttling |
 | [Recovery](tests/recovery.test.js) | 5 | Offline start, resume cursor, stale callbacks, invalid responses and retry |
 | [Feed](tests/feed.test.js) | 3 | Out-of-order arrivals, duplicates and failed application |
 | [Persistence](tests/persistence.test.js) | 27 | Real SQLite with simulated alarms, HTTP reads, cursor validation, rollback, cycle changes, restart, delayed AI, Ask limits and recap transactions |
@@ -130,7 +130,7 @@ Expected output is `{ score: '9/0', overs: '1.0', runRate: '9.00' }`. The assert
 | ID | Capability | Status | Evidence or next check |
 |---|---|---|---|
 | Health | GET /api/health | Verified in production | HTTP 200, exact JSON response and incognito access verified |
-| M1 | Sign-up, login and roles | Local JWT, revocable sessions, fan and admin | Verified 401 without a session, 403 for fan, 200 for admin in tests |
+| M1 | Sign-up, login and roles | Local JWT, revocable sessions, fan and admin | Local tests cover the Worker-compatible hash; production auth failed at 600,000 iterations and must be reverified after credential migration |
 | M2 | Scoring and storage | Local SQLite, scheduled simulation and HTTP replay | Verify public cadence, restart recovery and the viewer scoreboard |
 | M3 | WebSocket delivery | Local 50-client and reconnect checks passed | 50 clients receive every live ball within one second, ordered reconnect |
 | M4 | Predictions and leaderboard | Verified locally | One pick per fan and over, lock on start, settle once |
@@ -272,7 +272,25 @@ Sign in with `npx wrangler login` if needed. Check the target account, Worker na
 
 **First release only.** If all four account secrets are absent, run `npm run prepare:secrets` in a private terminal. Save the admin password immediately in a password manager. The command creates a fresh JSON file at `%USERPROFILE%\.krikbuzz-live\worker-secrets.json` on Windows, never overwrites a file and uploads nothing. It contains `JWT_SECRET`, `ADMIN_EMAIL`, `ADMIN_SALT` and `ADMIN_HASH`. It does not contain the admin password. Restrict access to your user account and keep it outside Git. Keep local credentials separate. No extra chat token is required with the AI binding. Rerun `npm run check:release`. For an existing deployment with a partial set of keys, reconcile those keys privately first. Do not silently rotate existing secrets.
 
-**Only when ready to publish.** First release from Windows Command Prompt with freshly prepared credentials uses `npx wrangler deploy --secrets-file "%USERPROFILE%\.krikbuzz-live\worker-secrets.json"`. For an update with all required secrets already configured, use `npx wrangler deploy`. Record the prior version and inspect migration compatibility before rollback. Never publish the whole dist folder. Run the hosted checks before release and verify the public site afterwards.
+**Existing deployment authentication recovery (manual).** After reviewing this change, use an interactive terminal at the repository root and run `npm run migrate:production-credentials`. The script reads `%USERPROFILE%\.krikbuzz-live\worker-secrets.json` without printing it. Enter the current admin password unchanged to preserve it, or enter a new password twice to rotate it; input is hidden. It generates a fresh salt and 100,000-iteration PBKDF2-SHA-256 verifier, updates only `ADMIN_SALT` and `ADMIN_HASH`, and preserves `JWT_SECRET` and `ADMIN_EMAIL`. It does not change Cloudflare or fan records. Do not use the first-release setup command for this migration. A 600,000-iteration administrator verifier must be replaced because the deployed runtime cannot verify it. Existing fan rows are retained, but there is no iteration metadata or reset flow: accounts with 600,000-iteration hashes cannot log in under the new configuration until an explicit reset/migration path is provided. Do not delete the Accounts Durable Object database.
+
+From Windows Command Prompt at the repository root, the reviewed recovery sequence is:
+
+```cmd
+npm run check
+npm run migrate:production-credentials
+npm run check:release
+npx wrangler whoami
+set "JWT_SECRET="
+set "ADMIN_EMAIL="
+set "ADMIN_HASH="
+set "ADMIN_SALT="
+npx wrangler deploy --secrets-file "%USERPROFILE%\.krikbuzz-live\worker-secrets.json"
+```
+
+The credential migration changes only the private local file; deployment uploads its account secrets with the Worker version. `check:release` must pass before deployment. `whoami` and the Worker name must identify the intended Cloudflare account. Clear any same-named environment variables in this Command Prompt so they cannot override values from the secrets file. The final command is a production operation and must be run only with explicit approval. Do not run `wrangler secret put` separately for this fix: deploy `--secrets-file` applies the changed verifier with the code and leaves the unchanged JWT secret/email available. Record the prior version and inspect migration compatibility before rollback. Never publish the whole dist folder.
+
+Afterward, verify the health endpoint, administrator login (existing or rotated password), wrong-password rejection, fan signup, fan login and session logout in a private browser. Confirm no hash, salt, token or stack trace is returned to the browser. Check Wrangler tail for absence of PBKDF2 `NotSupportedError` messages and monitor CPU/runtime errors. This is hosted verification; passing local tests and a Wrangler dry run do not prove production CPU capacity.
 
 ### Production verification
 

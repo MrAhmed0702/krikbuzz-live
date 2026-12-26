@@ -30,8 +30,21 @@ export default {
       if (!auth && !request.headers.has("Authorization")) {
         return Response.json({ error: "Login required." }, { status: 401 });
       }
+      if (auth) {
+        try {
+          return await env.ACCOUNTS.getByName("accounts").fetch(request);
+        } catch (error) {
+          console.error(
+            "Authentication request failed:",
+            error instanceof Error ? error.name : "UnknownError",
+          );
+          return Response.json(
+            { error: "Authentication service temporarily unavailable." },
+            { status: 500, headers: { "Cache-Control": "no-store" } },
+          );
+        }
+      }
       const accounts = env.ACCOUNTS.getByName("accounts");
-      if (auth) return accounts.fetch(request);
       const identity = await accounts.fetch(new Request(new URL("/api/auth/me", request.url), {
         headers: { Authorization: request.headers.get("Authorization") },
       }));
