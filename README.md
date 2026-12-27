@@ -187,7 +187,7 @@ Sign in and ask “Which innings is on going now ?”, “Which team is batting?
 
 ### Local checks
 
-Use the existing local account setup and a running simulator. Keep Terminal 1 open. Substitute the origin Vite prints if it changes. The local smoke check creates a synthetic fan and a public test chat message in local storage, then signs out. It sends no real credentials to the model.
+Use the existing local account setup and a running simulator. Keep Terminal 1 open. Substitute the origin Vite prints if it changes. The local smoke check creates a synthetic fan and four approved chat messages in local storage, then signs out. It sends no real credentials to the model.
 
 | Mode | Terminal 1 | Terminal 2 |
 |---|---|---|
@@ -197,7 +197,7 @@ Use the existing local account setup and a running simulator. Keep Terminal 1 op
 
 Stop the previous Vite process before changing modes. For hosted mode, check `npx wrangler whoami` and use `npx wrangler login` if needed. Hosted dev and the production build use the **AI** binding through the Cloudflare Vite plugin. They send delivery facts, supported question text and locally accepted chat text to Workers AI and consume account quota. Use synthetic data, monitor usage and stay on the free plan. No separate AI key is needed for this binding. Verify `env.AI` in the dry run before deploying. A passing offline run alone cannot demonstrate live model behaviour.
 
-The hosted smoke check requires Workers AI labels on the score, top-scorer and innings questions, an allowed chat message and three consecutive commentary lines. It also checks an anonymous request, refusals and a locally blocked insult. A cached verified line can satisfy the commentary check. Confirm fresh calls on the account dashboard. A missing label, unavailable provider or paused simulator can cause the strict check to fail.
+The hosted smoke check requires Workers AI labels on the score, top-scorer and innings questions, a match reaction, three variants of “How are you” and three consecutive commentary lines. It also checks an anonymous request, refusals and a locally blocked insult. A cached verified line can satisfy the commentary check. Confirm fresh calls on the account dashboard. A missing label, unavailable provider or paused simulator can cause the strict check to fail.
 
 The model classifies a question. The server supplies the facts. For supported direct questions, a model failure still gives a **Scorebook** answer. Other narrowly screened paraphrases, such as “Can I get a quick update on the score?”, need a matching model label. Unsupported details, future outcomes and uncertain paraphrases receive a refusal.
 
@@ -324,6 +324,7 @@ Afterward, verify the health endpoint, administrator login (existing or rotated 
 | 25 Dec · ChatGPT / Codex | Improve phone layout, keyboard access and recovery | Add section links, context-specific retries, connection status and in-memory draft retention | Keep the confirmed cursor through outages and avoid automatic resubmission. Developer review pending. | 347 tests, both builds, local Chromium, axe-core and 50-viewer replay checks passed. Public verification and human screen-reader review pending. |
 | 25 Dec · ChatGPT / Codex | Offline scorecard, innings recaps and optional speech | Cache the public shell, save only scorecard fields and let the model select three verified facts | Handled immediate microphone denial and acknowledged peer close frames after Wrangler stalled on reconnect. Developer review pending. | Local offline reload, new offline tab, recovery and recap replay passed. Model selection and speech were simulated. The developer later verified the hosted recap. Physical device testing remains open. |
 | 26 Dec · ChatGPT / Codex | Investigate refused innings questions, hidden commentary and release readiness | Add phase and result, guarded model routing, a visible ticker with optional speech, bounded JSON and release checks | Replace repeated public reads with WebSocket standings and refresh private picks on settlement. Developer review pending. | Local suite, browser checks with simulated audio and dry run passed. Hosted rerun, real audio and public checks pending. |
+| 27 Dec · ChatGPT / Codex | Investigate chat 503s for greetings with a question mark | Separate chat text from model instructions and log only failure categories | Keep strict moderation and add greeting checks. Developer review pending. | The developer reported that the question forms returned 503. The original provider response is unknown. Hosted retesting pending. |
 
 ## Reproduce the 50-viewer check
 

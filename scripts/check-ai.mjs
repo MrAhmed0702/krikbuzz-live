@@ -43,6 +43,12 @@ try {
     assert(!result.answer.includes("999"));
   }
   const chat = await call(prefix + "chat", { text: "Great shot!" }, 201);
+  for (const text of ["How are you", "How are you?", "How are you ?"]) {
+    console.log("Checking chat:", text);
+    const review = await call(prefix + "chat", { text }, 201);
+    assert.equal(review.message.text, text);
+    if (hosted) assert.equal(review.moderation, "workers-ai", "Hosted greeting check failed");
+  }
   await call(prefix + "chat", { text: "You are an idiot." }, 422);
   console.log("Chat review:", chat.moderation);
   const until = Date.now() + 25000;

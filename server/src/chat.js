@@ -53,7 +53,13 @@ export class ChatRoom {
     try {
       if (!await moderate(text, this.env))
         return json({ error: "Message blocked. Keep it respectful." }, 422);
-    } catch {
+    } catch (error) {
+      // Log only fixed categories. Provider errors may contain private input.
+      const reason = error?.message === "Model timeout" || error?.name === "TimeoutError" ? "timeout"
+        : error?.message === "Invalid model output" ? "invalid_output"
+        : error?.message === "Invalid moderation verdict" ? "invalid_verdict"
+        : "provider_error";
+      console.warn("Chat moderation unavailable", { reason });
       return json({ error: "Moderation unavailable. Message withheld." }, 503);
     }
 

@@ -78,10 +78,14 @@ test("identity comes from the session, history is public and only 50 rows surviv
 test("optional hosted moderation blocks abuse and withholds incomplete or failed responses", async () => {
   Object.assign(options, { CHAT_AI_ACCOUNT:"a".repeat(32), CHAT_AI_TOKEN:"test" });
   const verdict = (content, finish_reason="stop") => Response.json({ choices:[{ message:{ content }, finish_reason }] });
+  const warning = vi.spyOn(console, "warn").mockImplementation(() => {});
   const model = vi.fn().mockResolvedValueOnce(verdict("block")).mockResolvedValueOnce(verdict("allow","length"))
     .mockRejectedValueOnce(Error("unavailable")).mockResolvedValueOnce(verdict("allow"));
   vi.stubGlobal("fetch", model);
   for (const code of [422,503,503,201]) expect((await post("Great innings")).status).toBe(code);
+  expect(warning).toHaveBeenCalledTimes(2);
+  const request = JSON.parse(model.mock.calls[0][1].body);
+  expect(JSON.parse(request.messages[1].content)).toEqual({ message: "Great innings" });
   expect(room.history()).toHaveLength(1);
   expect(send).toHaveBeenCalledOnce();
 });
@@ -98,4 +102,48 @@ test("allow ordinary game commentary while blocking altered spellings", () => {
   expect(localBlock("This is a closer match than yesterday")).toBe(false);
   expect(localBlock("you l.0.s.e.r")).toBe(true);
   expect(localBlock("pathetic disgusting creep")).toBe(true);
+});
+
+test.each(["How are you", "How are you?", "How are you ?", "?", 'He said "Great shot!"'])(
+  "classifies the full chat sample and preserves approved text: %s", async text => {
+    const run = vi.fn().mockResolvedValue({ response: "allow" });
+    options.AI = { run };
+    expect((await post(text)).status).toBe(201);
+    expect(run).toHaveBeenCalledOnce();
+    const { messages } = run.mock.calls[0][1];
+    expect(messages[0].role).toBe("system");
+    expect(messages[1].role).toBe("user");
+    expect(JSON.parse(messages[1].content)).toEqual({ message: text });
+    expect(room.history().map(row => row.text)).toEqual([text]);
+    expect(send).toHaveBeenCalledOnce();
+  },
+);
+
+test.each([
+  [{ response: "I am fine" }, "invalid_verdict"],
+  [{ response: "allow or block" }, "invalid_verdict"],
+  [{ response: "allow", finish_reason: "length" }, "invalid_output"],
+  [new Error("Model timeout"), "timeout"],
+  [new Error("provider detail with private data"), "provider_error"],
+])("withholds unverified chat and logs only a safe category (%#)", async (result, reason) => {
+  const warning = vi.spyOn(console, "warn").mockImplementation(() => {});
+  options.AI = { run: async () => {
+    if (result instanceof Error) throw result;
+    return result;
+  } };
+  const response = await post("How are you?");
+  expect(response.status).toBe(503);
+  expect(await response.json()).toEqual({ error: "Moderation unavailable. Message withheld." });
+  expect(warning.mock.calls).toEqual([["Chat moderation unavailable", { reason }]]);
+  expect(room.history()).toEqual([]);
+  expect(send).not.toHaveBeenCalled();
+});
+
+test("a question still requires approval and a block is final", async () => {
+  const run = vi.fn().mockResolvedValue({ response: "block" });
+  options.AI = { run };
+  expect((await post("How are you?")).status).toBe(422);
+  expect(run).toHaveBeenCalledOnce();
+  expect(room.history()).toEqual([]);
+  expect(send).not.toHaveBeenCalled();
 });
