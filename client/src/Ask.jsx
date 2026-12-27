@@ -1,3 +1,4 @@
+import { SkeletonRows } from "./MatchLoading.jsx";
 import Voice from "./Voice.jsx";
 import { useState } from "react";
 
@@ -28,7 +29,7 @@ export default function Ask({ session, offline, signIn }) {
 
   return <section id="ask" tabIndex={-1} className="panel card ask" aria-labelledby="ask-title">
     <h2 id="ask-title">Ask the match</h2>
-    <p className="note">Ask about the innings, score, batters, target or last delivery. Answers use recorded play.</p>
+    <p className="note">Get answers from the scorebook about batters, scores and recent play.</p>
     {!session ? <button className="prompt" onClick={signIn}>Sign in to ask a question</button> : <>
       <div className="suggestions">
         {prompts.map(prompt => <button key={prompt} type="button" disabled={offline || busy}
@@ -42,7 +43,7 @@ export default function Ask({ session, offline, signIn }) {
       <Voice disabled={offline || busy} setQuestion={setQuestion} answer={result?.answer} />
       <div role="status" aria-live="polite">
         {offline && <p>Offline. Your question will stay here until you send it.</p>}
-        {busy && <p>Checking the scorebook…</p>}
+        {busy && <div className="answer"><small>Checking the scorebook…</small><SkeletonRows /></div>}
         {result?.error && <p className="chat-warning">{result.error}</p>}
         {result?.answer && <div className="answer">
           <small>{result.question}</small>

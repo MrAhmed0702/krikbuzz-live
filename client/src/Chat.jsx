@@ -1,3 +1,5 @@
+import Icon from "./Icon.jsx";
+import { SkeletonRows } from "./MatchLoading.jsx";
 import { useEffect, useRef, useState } from "react";
 
 const path = "/api/matches/demo/chat";
@@ -11,6 +13,8 @@ function Composer({ token, onSent, offline }) {
   async function send(event) {
     event.preventDefault();
     if (!text.trim() || sending || offline) return;
+    // Clear the composer immediately. Only moderated, confirmed rows enter the public log.
+    setText("");
     setSending(true);
     setNotice("");
     try {
@@ -20,21 +24,24 @@ function Composer({ token, onSent, offline }) {
         body: JSON.stringify({ text }),
       });
       const result = await res.json();
-      if (!res.ok) return setNotice(result.error || "Unable to post.");
+      if (!res.ok) {
+        setText(text);
+        return setNotice(result.error || "Unable to post.");
+      }
       onSent(result.message);
-      setText("");
     } catch {
+      setText(text);
       setNotice("Couldn’t confirm delivery. Check chat before retrying.");
     } finally { setSending(false); }
   }
 
   return <form onSubmit={send}>
     <div className="row">
-      <input aria-label="Chat message" placeholder="Share a match reaction…" value={text}
+      <input aria-label="Chat message" placeholder={sending ? "Checking your message…" : "Share a match reaction…"} value={text}
         maxLength={280} required readOnly={sending} onChange={e => setText(e.target.value)} />
-      <button className="primary" disabled={offline || sending || !text.trim()}>{sending ? "Sending…" : "Send"}</button>
+      <button className="primary" disabled={offline || sending || !text.trim()}>{sending ? <span className="spinner" aria-label="Sending" role="img" /> : "Send"}</button>
     </div>
-    <div className="row note"><span>5 messages per 10 seconds</span><span>{text.length}/280</span></div>
+    <div className="row note"><span role="status">{sending ? "Sending for review…" : "5 messages per 10 seconds"}</span><span>{text.length}/280</span></div>
     <p className="chat-warning" role="status">{notice}</p>
   </form>;
 }
@@ -101,13 +108,17 @@ export default function Chat({ session, offline, signIn }) {
       <h2 id="chat-heading">Fan chat</h2>
       <span role="status" className={status === "Connected" ? "live" : "waiting"}>{status}</span>
     </div>
-    <p className="note">Public room · Latest 50 messages · Keep it respectful</p>
+    <p className="note">Public room · Latest 50 messages</p>
     {offline && <p className="note">Your draft stays here. Send it when you’re back online.</p>}
     <div ref={list} role="log" aria-label="Fan messages" tabIndex={0}
       onScroll={({ currentTarget: el }) => {
         follow.current = el.scrollHeight - el.clientHeight - el.scrollTop < 32;
       }}>
-      {!messages.length && <p>{status === "Connected" ? "Be the first to comment on the match." : "Waiting for chat…"}</p>}
+      {!messages.length && (status === "Connecting" ? <SkeletonRows /> :
+        <div className="empty"><Icon name="chat" />
+          <strong>{status === "Connected" ? "Start the conversation" : "Chat is offline"}</strong>
+          <span>{status === "Connected" ? "Be the first to comment on the match." : "Messages will appear when you reconnect."}</span>
+        </div>)}
       {messages.map(m => <article key={m.id}>
         <div className="row"><bdi>{m.author}</bdi><small>{time.format(m.timestamp)}</small></div>
         <p dir="auto">{m.text}</p>

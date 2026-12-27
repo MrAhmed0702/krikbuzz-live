@@ -1,3 +1,5 @@
+import Icon from "./Icon.jsx";
+import MatchLoading from "./MatchLoading.jsx";
 import Listen from "./Listen.jsx";
 import Recaps from "./Recaps.jsx";
 import { readCard, saveCard } from "./offline.js";
@@ -42,7 +44,7 @@ function Commentary({ ball, match, live }) {
     {ball ? <>
       <p><strong>{batter?.name ?? "Batter"}</strong> · {ball.commentary || outcome(ball)[1]}</p>
       <small>{ball.commentarySource === "workers-ai" ? "Workers AI" : "Scorebook"}
-        {" · "}Inn {ball.innings} · Over {ball.over} · #{ball.seq} · {getScoreboard(ball.score).score}</small>
+        {" · "}Inn {ball.innings} · Over {ball.over} · #{ball.seq}</small>
     </> : <p>Waiting for the first delivery.</p>}
   </section>;
 }
@@ -58,7 +60,7 @@ function Score({ match, recent = [], saved = false, live }) {
     <div className="art">
       <p className="label">{target ? "2nd innings" : "1st innings"} · {match.oversPerInnings} overs</p>
       <h2>{match.batting.teamName}</h2>
-      <p className="sr-only">{match.score.totalRuns} runs for {match.score.wickets} wickets after {match.score.legalBalls} legal balls</p>
+      <p className="sr-only">{match.score.totalRuns} runs for {match.score.wickets} wickets after {match.score.legalBalls} legal {match.score.legalBalls === 1 ? "ball" : "balls"}</p>
       <div className="total" aria-hidden="true"><strong>{board.score}</strong><span>{board.overs} ov</span></div>
     </div>
     <div className="strip">
@@ -68,11 +70,11 @@ function Score({ match, recent = [], saved = false, live }) {
       <div><span>Target</span><b>{target ?? "—"}</b></div>
     </div>
     <p className="chase">{results[getMatchResult(match)] ?? (target
-      ? "Mumbai need " + (target - match.score.totalRuns) + " from " + remaining + " balls"
+      ? "Mumbai need " + (target - match.score.totalRuns) + " from " + remaining + (remaining === 1 ? " ball" : " balls")
       : "Mumbai Strikers will bat second")}</p>
     {!saved && <Commentary ball={latest} match={match} live={live} />}
     {!saved && <div className="over">
-      <span className="label">{last ? "Over " + last.over + " · Inn " + last.innings : "First ball due"}</span>
+      <span className="label">{last ? "Over " + last.over : "First ball due"}</span>
       {over.map(ball => <Chip key={ball.seq} ball={ball} />)}
     </div>}
   </section>;
@@ -104,7 +106,12 @@ function Timeline({ recent, match }) {
       {["All","Boundaries","Wickets"].map(label => <button key={label} aria-pressed={filter === label}
         onClick={() => setFilter(label)}>{label}</button>)}
     </div>
-    {!shown.length && <p className="empty" role="status">{!recent.length ? "Waiting for the first delivery." : "No " + filter.toLowerCase() + " in the last " + recent.length + " deliveries."}</p>}
+    {!shown.length && <div className="empty timeline-empty" role="status">
+      <Icon name="balls" />
+      <strong>{!recent.length ? "Waiting for the first ball" : "No " + filter.toLowerCase() + " in recent play"}</strong>
+      {recent.length ? <button onClick={() => setFilter("All")}>Show all deliveries</button>
+        : <span>Deliveries will appear here as play begins.</span>}
+    </div>}
     {shown.length > 0 && <ol tabIndex={0} aria-label="Latest 80 deliveries in this match">
       {shown.toReversed().map(ball => {
         const batter = batterFor(ball, match);
@@ -120,18 +127,13 @@ function Timeline({ recent, match }) {
         </li>;
       })}
     </ol>}
-    <p className="note">Up to 80 recent deliveries · Overs shown after each ball</p>
   </section>;
 }
 
 // Native fragment links also work with keyboard, history and zoom.
 const sections = [
-  ["score", "Score", "M3 18V9m6 9V4m6 14v-6m6 6V7"],
-  ["balls", "Balls", "M9 6h12M9 12h12M9 18h12M3 6h1m-1 6h1m-1 6h1"],
-  ["card", "Card", "M3 4h18v16H3zM3 10h18M3 15h18M11 10v10"],
-  ["picks", "Picks", "M7 4h10v5a5 5 0 0 1-10 0zM7 6H3q0 6 5 6m9-6h4q0 6-5 6m-4 2v6m-4 0h8"],
-  ["ask", "Ask", "m10 4 2.5 6L19 12l-6.5 2.5L10 21l-2.5-6.5L2 12l5.5-2zM19 2v5m-2.5-2.5h5"],
-  ["chat", "Chat", "M3 4h18v13H9l-6 4zM8 9h8m-8 4h4"],
+  ["score", "Score"], ["balls", "Balls"], ["card", "Card"],
+  ["picks", "Picks"], ["ask", "Ask"], ["chat", "Chat"],
 ];
 
 function Shortcuts() {
@@ -144,14 +146,14 @@ function Shortcuts() {
     }
     return () => window.removeEventListener("hashchange", sync);
   }, []);
-  return <nav aria-label="Match sections">{sections.map(([id,label,path]) =>
+  return <nav aria-label="Match sections">{sections.map(([id,label]) =>
     <a key={id} href={"#" + id} aria-current={active === "#" + id ? "location" : undefined}>
-      <svg viewBox="0 0 24 24" aria-hidden="true"><path d={path} /></svg>{label}
+      <Icon name={id === "picks" ? "trophy" : id} />{label}
     </a>)}</nav>;
 }
 
 function SavedScore({ saved }) {
-  if (!saved) return <p className="empty">No saved scorecard yet. Connect once to save a match on this device.</p>;
+  if (!saved) return <p className="empty">No saved scorecard yet. Connect once to save the score on this device.</p>;
   const { savedAt, match } = saved;
   return <section className="stack saved" aria-label="Saved scorecard">
     <div>
@@ -200,7 +202,15 @@ export default function App() {
   return <>
     <a href="#main" className="skip">Skip to match</a>
     <header><div className="row masthead">
-      <h1>Krikbuzz <em>Live</em></h1>
+      <h1>
+        <svg viewBox="0 0 32 32" aria-hidden="true">
+          <circle cx="16" cy="16" r="15" fill="#10583d" />
+          <path d="M5 26Q12 14 27 6" stroke="#d2fa87" strokeWidth="3" fill="none" />
+          <path d="M3 22Q11 10 23 4M9 29Q17 17 29 10" stroke="#fff" strokeWidth="1.5"
+            strokeDasharray="2 2" fill="none" />
+        </svg>
+        Krikbuzz <em>Live</em>
+      </h1>
       {(match || !offline) && <Account dialog={dialog} session={session} setSession={setSession} />}
     </div></header>
     <div className="dock">
@@ -210,7 +220,9 @@ export default function App() {
           {board && <strong>{board.score} <small>{board.overs} ov</small></strong>}
           <span role="status" className={live ? "live" : "waiting"}>{status}</span>
         </div>
-        {match && <Shortcuts />}
+        {match ? <Shortcuts /> : !trouble && <div className="nav-loading" aria-hidden="true">
+          {sections.map(([id]) => <span className="bone" key={id} />)}
+        </div>}
       </div>
     </div>
     <main id="main" tabIndex={-1}>
@@ -225,7 +237,7 @@ export default function App() {
         <div className="stack">
           <div>
             <Score {...view} live={live} />
-            {import.meta.env.PROD && live && <OfflineStatus match={match} />}
+            {import.meta.env.PROD && <div className="offline-slot">{live && <OfflineStatus match={match} />}</div>}
           </div>
           <Timeline {...view} />
           <section className="stack" id="card" tabIndex={-1} aria-label="Batting scorecard">
@@ -239,9 +251,7 @@ export default function App() {
           <Ask signIn={signIn} key={session?.user.id ?? "guest"} session={session} offline={offline} />
           <Chat signIn={signIn} session={session} offline={offline} />
         </div>
-      </div> : !trouble && <div className="panel loading" role="status">
-        <h2>Loading the scoreboard…</h2><div aria-hidden="true" />
-      </div>}
+      </div> : !trouble && <MatchLoading />}
     </main>
   </>;
 }

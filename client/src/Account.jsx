@@ -1,3 +1,4 @@
+import Icon from "./Icon.jsx";
 import { useEffect, useState } from "react";
 
 export async function request(path, token, body) {
@@ -34,6 +35,9 @@ export default function Account({ session, setSession, dialog }) {
   const [signup, setSignup] = useState(false);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
+  const [confirmation, setConfirmation] = useState("");
+  const user = session?.user;
+  const admin = user?.role === "admin";
 
   useEffect(() => {
     const token = sessionStorage.getItem("krikbuzz");
@@ -69,6 +73,7 @@ export default function Account({ session, setSession, dialog }) {
 
   async function action(command) {
     const logout = command === "logout";
+    setConfirmation("");
     setBusy(true);
     setMessage("");
     try {
@@ -77,8 +82,8 @@ export default function Account({ session, setSession, dialog }) {
         clear();
         dialog.current.close();
       } else if (result.mode) {
-        setMessage(result.mode + " · Last delivery #" + result.seq);
-      } else setMessage("Recorded delivery #" + result.ball.seq);
+        setConfirmation(result.mode + " · Last delivery #" + result.seq);
+      } else setConfirmation("Recorded delivery #" + result.ball.seq);
     } catch (error) {
       if (error.status === 401) clear();
       setMessage(error.status ? error.message : "Connection lost. Check the feed before retrying.");
@@ -88,42 +93,81 @@ export default function Account({ session, setSession, dialog }) {
   return <>
     <button className="primary" onClick={() => {
       setSignup(false);
+      setConfirmation("");
       setMessage("");
       dialog.current.showModal();
-    }}>{session ? (session.user.role === "admin" ? "Admin controls" : "My account") : "Sign in"}</button>
+    }}>{user ? (admin ? "Admin controls" : "My account") : "Sign in"}</button>
     <dialog ref={dialog} aria-labelledby="dialog-title" onClose={() => {
       dialog.current.querySelector("form")?.reset();
+      setConfirmation("");
       setMessage("");
       setSignup(false);
     }}>
-      <div className="row">
-        <h2 id="dialog-title">{session ? "My account" : signup ? "Create fan account" : "Sign in"}</h2>
-        <button aria-label="Close" disabled={busy} onClick={() => dialog.current.close()}>×</button>
-      </div>
-      {session ? <>
-        <p className="identity">{session.user.name} · {session.user.role}<br/>{session.user.email}</p>
-        {session.user.role === "admin" &&
-          <>
-            <p>Controls affect everyone watching this demo. Pause to step one ball at a time.</p>
-            <div className="filters">
-              <button disabled={busy} onClick={() => action("simulation/status")}>Check status</button>
-              <button disabled={busy} onClick={() => action("simulation/pause")}>Pause</button>
-              <button disabled={busy} onClick={() => action("simulation/start")}>Start / resume</button>
-            </div>
-            <button className="primary" disabled={busy} onClick={() => action("simulate")}>Simulate one ball</button>
-          </>}
-        <button disabled={busy} onClick={() => action("logout")}>Sign out</button>
-      </> : <form onSubmit={submit}>
-        {signup && <label>Name<input name="name" autoComplete="name" maxLength={50} required /></label>}
-        <label>Email<input name="email" type="email" autoComplete="email" required /></label>
-        <label>Password<input name="password" type="password" autoComplete={signup ? "new-password" : "current-password"}
-          minLength={10} maxLength={128} placeholder="10–128 characters" required /></label>
-        <button className="primary" disabled={busy}>{busy ? "Please wait…" : signup ? "Create account" : "Sign in"}</button>
-        <button type="button" disabled={busy} onClick={() => { setMessage(""); setSignup(!signup); }}>
-          {signup ? "Already registered? Sign in" : "Create fan account"}
+      <div className="row account-head">
+        <svg className="field-lines" aria-hidden="true" viewBox="0 0 240 90" fill="none">
+          <g transform="rotate(-27 142 74)" stroke="currentColor">
+            <ellipse cx="142" cy="74" rx="135" ry="70" />
+            <ellipse cx="142" cy="74" rx="110" ry="54" strokeDasharray="4 5" />
+            <ellipse cx="142" cy="74" rx="72" ry="34" />
+            <path d="M107 65h70v18h-70ZM115 61v26m54-26v26" />
+            <circle cx="84" cy="54" r="4" fill="currentColor" />
+            <circle cx="175" cy="23" r="4" fill="currentColor" />
+          </g>
+        </svg>
+        <h2 id="dialog-title">{user ? "My account" : signup ? "Create fan account" : "Sign in"}</h2>
+        <button type="button" aria-label="Close" disabled={busy} onClick={() => dialog.current.close()}>
+          <Icon name="close" />
         </button>
-      </form>}
-      <p role="status">{message}</p>
+      </div>
+      <div className="account-body">
+        {user ? <>
+          <div className="identity">
+            <span className="avatar" aria-hidden="true">{user.name.trim().split(/\s+/).slice(0, 2)
+              .map(word => Array.from(word)[0]).join("").toUpperCase()}</span>
+            <div>
+              <div className="profile-name">
+                <strong dir="auto">{user.name}</strong>
+                <span className="role-tag"><Icon name={admin ? "admin" : "fan"} />{admin ? "Admin" : "Fan"}</span>
+              </div>
+              <p dir="auto">{user.email}</p>
+            </div>
+          </div>
+          {admin && <section className="simulation" aria-labelledby="simulation-title">
+            <div className="row">
+              <h3 id="simulation-title">Match simulation</h3>
+              <button disabled={busy} onClick={() => action("simulation/status")}>
+                <Icon name="refresh" />Check status
+              </button>
+            </div>
+            <p>Changes affect all viewers. Pause to step through the match one ball at a time.</p>
+            <div className="simulation-actions">
+              <button disabled={busy} onClick={() => action("simulation/pause")}>
+                <Icon name="pause" />Pause
+              </button>
+              <button disabled={busy} onClick={() => action("simulation/start")}>
+                <Icon name="play" />Start / resume
+              </button>
+              <button className="primary" disabled={busy} onClick={() => action("simulate")}>
+                <Icon name="step" />Simulate one ball
+              </button>
+            </div>
+            <p className="control-result" role="status">{busy ? "Working…" : confirmation}</p>
+          </section>}
+          <button className="sign-out" disabled={busy} onClick={() => action("logout")}>
+            <Icon name="logout" />Sign out
+          </button>
+        </> : <form onSubmit={submit}>
+          {signup && <label>Name<input name="name" autoComplete="name" maxLength={50} required /></label>}
+          <label>Email<input name="email" type="email" autoComplete="email" required /></label>
+          <label>Password<input name="password" type="password" autoComplete={signup ? "new-password" : "current-password"}
+            minLength={10} maxLength={128} placeholder="10–128 characters" required /></label>
+          <button className="primary" disabled={busy}>{busy ? "Please wait…" : signup ? "Create account" : "Sign in"}</button>
+          <button type="button" disabled={busy} onClick={() => { setMessage(""); setSignup(!signup); }}>
+            {signup ? "Already registered? Sign in" : "Create fan account"}
+          </button>
+        </form>}
+        <p className="account-error" role="alert">{message}</p>
+      </div>
     </dialog>
   </>;
 }
