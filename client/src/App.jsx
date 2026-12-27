@@ -205,7 +205,7 @@ export default function App() {
     </div></header>
     <div className="dock">
       <div className="toolbar">
-        <div className="row meta">
+        <div className="row meta" role="region" aria-label="Match summary">
           <span className="label">{match ? "Demo " + match.cycle + " · #" + match.score.lastSeq : "Demo match"}</span>
           {board && <strong>{board.score} <small>{board.overs} ov</small></strong>}
           <span role="status" className={live ? "live" : "waiting"}>{status}</span>
