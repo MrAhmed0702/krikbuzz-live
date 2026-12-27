@@ -1,44 +1,153 @@
 # Krikbuzz Live
 
-Krikbuzz Live is a mobile cricket match centre for fans who lose connection mid-over. The goal is to recover every missed delivery in order, restore the score and resume live play.
+[Open the live match](https://krikbuzz-live.ahmedmochi.workers.dev/) · [Health](https://krikbuzz-live.ahmedmochi.workers.dev/api/health) · [Architecture](ARCHITECTURE.md) · [Test evidence](Krikbuzz-Release-Regression.md) · [AI usage log](#ai-usage-log)
 
-[Live application](https://krikbuzz-live.ahmedmochi.workers.dev) · [Health endpoint](https://krikbuzz-live.ahmedmochi.workers.dev/api/health) · [Architecture](ARCHITECTURE.md)
+Follow a simulated cricket match on your phone, lose signal mid-over and catch up ball by ball. Ahmedabad Falcons bat first and Mumbai Strikers chase. Each side gets up to five overs. The next match starts automatically, and delivery numbers keep increasing across matches.
 
-**Project status · 26 December 2026**
+**Deployed 27 December 2026** · [Application revision 9d71c04](https://github.com/MrAhmed0702/krikbuzz-live/tree/9d71c04e808fd62967a226d97545163881c5fe47) · **403 tests in 15 suites** · React, Cloudflare Workers, Durable Objects, SQLite and Workers AI.
 
-- **Deployed on 22 December.** The React page checks the Cloudflare Worker and displays **API connected** when the health request succeeds.
-- **Tested locally.** The [generator](server/src/cricket/generator.js) produces deliveries for the [match controller](server/src/cricket/match.js) and [scoring engine](server/src/cricket/scoring.js). The local demo tracks both batting cards, plays both innings and verifies replay in memory. The deployed build covers the connection check only.
-- **Local match API.** One SQLite-backed Durable Object generates and stores balls after the first match read. The [replay check](scripts/check-match.mjs) compares a recovered match with a fresh snapshot. Local WebSocket delivery passed the 50-viewer check. Public verification is pending.
+## Try the live demo
+
+1. **Watch a delivery.** Open the [match centre](https://krikbuzz-live.ahmedmochi.workers.dev/) in two browser windows. Compare the event number beside **Demo**, the score and the latest entry under **Balls**. Each entry shows the score after that ball.
+2. **Miss a few balls.** Set one tab offline in its browser network tools for about 12 seconds. Keep the tab open. Restore the network and wait for **Live**. The event number and batting cards should catch up with the other window. The [socket test](#verify-realtime-delivery) checks every recovered event.
+3. **Make a pick.** Create a fan account. In **Picks**, choose a runs bucket before the indicated over starts. Wait for six legal deliveries in that over. Compare **My picks** with the leaderboard. A wide adds a run and advances the event number while the legal-ball count stays put.
+4. **Check an answer.** Ask “Who is the top scorer?” and compare the answer with **Card** at the cited event. The default covers both teams in this match. Try “Who will win?” to see a refusal. Under **Chat**, send a match reaction and watch it arrive in the other window.
+5. **Try an offline reload.** Wait for **Scorecard available offline**, disconnect and reload. The saved scorecard shows when it was recorded. Restore the network for a fresh snapshot. Reopening a page and reconnecting an open tab use different [recovery paths](ARCHITECTURE.md#reconnection-and-replay).
 
 ## Setup
 
-Use Node.js 24 and npm. Run these commands from the repository root.
+Use Node.js 24 and npm. In a fresh checkout, run these commands from the repository root.
 
 ```sh
+git clone https://github.com/MrAhmed0702/krikbuzz-live.git
+cd krikbuzz-live
 npm ci
 npm run setup:local
 npm run check
 npm run dev
 ```
 
-Open the URL printed by Vite. Watch the event number advance. The score stays visible during reconnects. Stop the server with Ctrl+C. After a successful build, `npm run preview:pwa` starts a local preview with the production client and local Worker. The regular `npm run preview` uses the build’s remote AI binding and may require Wrangler login.
+Open the origin Vite prints, usually `http://localhost:5173`. Leave that terminal running. The default local mode uses SQLite, scorebook commentary, supported local question lookups and local moderation. It works without Cloudflare login. For a deterministic match without a server, run `node scripts/simulate-match.mjs --example` after installing dependencies.
 
-The public scoreboard uses local SQLite without a Cloudflare login. The account routes require a signing key. `npm run setup:local` generates an ignored `.dev.vars` with that key and an admin password hash. Save the printed email and password privately. The command never overwrites an existing file. If you already have one, generate a new file by running `node ../scripts/setup-local.mjs` from a new empty subfolder. Copy only the missing settings into your existing file, remove the temporary secrets file and restart Vite. Keep the admin email, salt and hash together. See [.env.example](.env.example).
+### Environment
 
-The timeline shows up to 80 deliveries from the current match. Choose **Boundaries** or **Wickets** to filter it. Each entry shows the score after the delivery. A wide advances the event ID while the over stays unchanged.
+[.env.example](.env.example) documents the settings. [Local setup](scripts/setup-local.mjs) creates an ignored `.dev.vars` and prints the generated local administrator password once. It preserves an existing file. Restart Vite after configuration changes. Keep all values private.
 
-## Tests and build
+| Setting | Purpose |
+|---|---|
+| `JWT_SECRET` | Signs sessions for this environment |
+| `ADMIN_EMAIL`, `ADMIN_SALT`, `ADMIN_HASH` | Configure the administrator identity and password verifier together |
+| `AI` | Workers AI binding supplied by the Vite plugin in hosted mode and production builds |
 
-`npm test` runs Vitest. `npm run build` builds the React client and Worker. `npm run check` runs the tests first and starts the build only if they pass.
+For the full AI path, stop Vite, sign in with Wrangler and run `npm run dev:ai`. This uses real inference quota. See [runtime modes and release procedures](docs/OPERATIONS.md) for the PWA preview, hosted checks and troubleshooting.
 
-The local build passed **388 tests** and both builds using Node.js 24.
+## Test logins
+
+| Role | How to access | What to check |
+|---|---|---|
+| Guest | Open the live link in a private window | Scores, timeline, cards, recaps, public standings and chat history |
+| Fan | **Sign in → Create fan account**. Choose a display name, unique test email and 10–128 character password. Use those credentials to sign back in. | Predict, chat and ask questions. The display name is public. |
+| Administrator | Locally, use `admin@krikbuzz.invalid` and the password from `npm run setup:local`. Use a separate browser profile. | **Admin controls → Pause → Simulate one ball → Start / resume**. Confirm a single step while paused. |
+
+No shared administrator password is published. Simulator controls affect every viewer in that environment. Use the local demo to test them.
+
+## Feature status
+
+| Brief | Implemented behaviour | Verification |
+|---|---|---|
+| M1 · Accounts | Server-assigned roles, one-hour bearer sessions, logout revocation and admin-only controls | [Accounts tests](tests/accounts.test.js) and developer-reported production login and role checks |
+| M2 · Live feed | Persistent delivery sequence, batting cards, legal overs, extras and run rate. The simulator schedules the next ball after 2.8 seconds while running. | [Scoring](tests/scoring.test.js), [persistence](tests/persistence.test.js) and public replay |
+| M3 · Realtime | Match WebSocket, ordered catch-up and duplicate suppression | [50-viewer runs](Krikbuzz-Release-Regression.md) passed on some networks. Earlier runs exceeded one second. |
+| M4 · Predictions | One pick per fan per over. Exact **10**, adjacent **3**, otherwise **0**. Top ten reset each match. | [Settlement tests](tests/predictions.test.js) and manual lock and leaderboard checks |
+| M5 · Chat | Live public room, latest 50 approved messages, five attempts per fan per rolling ten seconds, moderation before publication | [Chat tests](tests/chat.test.js) and production greeting retest |
+| M6 · AI | Delivery commentary and match questions grounded in recorded events | [AI tests](tests/grounded-ai.test.js), hosted checks and visible source labels |
+| M7 · Product quality | Responsive navigation, loading and empty states, retry actions, keyboard support and reduced motion | [Recovery tests](tests/recovery.test.js) and manual UI checks |
+| G2 and bonuses | Three highlights per completed innings, installable offline scorecard, optional voice input and playback | [Offline and recap tests](tests/offline-scorecard-and-recaps.test.js), hosted recap and manual checks |
+
+The app uses one coordinator per match. Two-instance Redis distribution and wicket push notifications are outside this release. Speech recognition and playback depend on browser support. The browser may use a remote speech service. You can review the transcript before submitting it or type instead.
+
+### How AI is used during a match
+
+- **Commentary.** Every delivery has a factual line immediately. Workers AI can select a validated phrase from the delivery facts. The same facts can reuse an earlier validated selection. The **Workers AI** label includes cache hits. **Scorebook** identifies the deterministic version.
+- **Ask.** The model classifies a question. Server code checks the intent and innings, then computes the answer from a fixed snapshot. Direct lookups can fall back to the scorebook. Unsupported topics and ambiguous paraphrases can be refused.
+- **Moderation.** In hosted mode, messages that pass the local filter still require an explicit model verdict. An unavailable verdict withholds the message. The composer restores the draft on failure.
+- **Recaps.** The model ranks facts from a completed batting card. The server accepts three distinct valid choices and supplies every displayed number.
+
+## Verify realtime delivery
+
+With the server running, use a second terminal. Substitute the actual origin if Vite uses another port.
+
+```sh
+node scripts/check-match.mjs http://localhost:5173 12
+npm run check:sockets -- http://localhost:5173
+```
+
+The [persistence check](scripts/check-match.mjs) saves a snapshot, waits, replays HTTP history and compares the result with a second snapshot. The [socket check](scripts/check-sockets.mjs) measures three live deliveries at each of 50 connections. All 150 delays must be at least zero and below 1,000 ms. One viewer disconnects for two deliveries. Every viewer's events must match persisted history through the next live delivery.
+
+For the public endpoint, replace the local origin with `https://krikbuzz-live.ahmedmochi.workers.dev`. Use a running simulator and synchronized clocks. Timing ends at Node.js receipt and excludes browser rendering. The maximum matters because the threshold applies to every viewer.
+
+### First acceptance example
+
+Start with five legal balls worth 1, 0, 4, 0 and 1. Disconnect at event 5. A wide and a two follow.
+
+| Event | Score | Legal balls | Overs | Run rate |
+|---|---|---:|---:|---:|
+| 5 · Single | 6/0 | 5 | 0.5 | 7.20 |
+| 6 · Wide | 7/0 | 5 | 0.5 | 8.40 |
+| 7 · Two | 9/0 | 6 | 1.0 | 9.00 |
+
+The client requests `since=5` and applies 6 then 7. The over totals 9 including the wide. A pick of `6-10` earns 10 points. Either adjacent bucket earns 3. The [SQLite restart test](tests/persistence.test.js) exercises these seven events.
+
+## API contract
+
+The match ID is `demo`. Replace `:id` with that value. Send JSON bodies with `Content-Type: application/json`. Protected requests use `Authorization: Bearer <token>`. The [Worker router](server/src/index.js) validates access before forwarding protected operations.
+
+| Method and path | Access | Request and response |
+|---|---|---|
+| `GET /api/health` | Public | `200` with `{"status":"ok"}` |
+| `POST /api/auth/signup` | Public | `{email,password,name}` → `201 {token,user}`. Fan only. |
+| `POST /api/auth/login` | Public | `{email,password}` → `200 {token,user}` |
+| `GET /api/auth/me` | Signed in | `{user}` |
+| `POST /api/auth/logout` | Signed in | Revokes the current session and returns `{ok:true}` |
+| `GET /api/matches` | Public | `{matches}` with score, cards, `lastSeq` and up to 80 recent deliveries from the current cycle |
+| `GET /api/matches/:id/balls?since=<seq>` | Public | `{balls}` strictly after the cursor in ascending order. Omitting it requests full history. |
+| `POST /api/matches/:id/predictions` | Fan | `{innings,over,bucket}` → `201`. Include optional `cycle` to reject stale picks. |
+| `GET /api/matches/:id/leaderboard` | Public or bearer | `{cycle,next,leaderboard,mine}`. A fan token includes that fan's picks. |
+| `GET /api/matches/:id/chat` | Public | `{messages}` in increasing ID order |
+| `POST /api/matches/:id/chat` | Fan | `{text}`, one line of 1–280 characters → `201 {message,moderation}` |
+| `POST /api/matches/:id/ask` | Signed in | `{question}`, 1–240 characters → `{answer,mode,source}` with optional `fallbackReason`. A refusal is HTTP 200 with `mode: "refused"`. |
+| `GET /api/matches/:id/recaps` | Public | `{recaps}`, newest first |
+| `POST /api/matches/:id/simulate` | Admin | Generate one server-selected delivery → `{ball}` |
+| `POST /api/matches/:id/simulation/status` | Admin | `{mode,seq,nextAt}` |
+| `POST /api/matches/:id/simulation/pause` | Admin | Stop automatic deliveries and return status |
+| `POST /api/matches/:id/simulation/start` | Admin | Start or resume automatic deliveries and return status |
+
+**Picks.** Read `next` from the leaderboard. For example, if the target is innings 1, over 2, send `{"innings":1,"over":2,"bucket":"6-10"}`. Valid strings are `0-5`, `6-10` and `11+`. The first delivery locks the over, including a wide or no-ball. Completed overs include extras. The demo voids picks for unfinished or unplayed overs at innings end.
+
+**Errors.** Invalid input can return 400, missing or expired authentication 401, wrong role 403, duplicate or closed picks 409 and oversized JSON 413. Chat returns 422 for blocked content and 503 when moderation cannot decide. Rate limits return 429. Ask allows ten attempts per account per minute.
+
+### WebSockets
+
+| Public subscription | Frames |
+|---|---|
+| `/ws?matchId=demo&since=<seq>` | Ordered `ball` frames with an increasing integer `seq`, a `ready` frame with `through`, then live deliveries |
+| `/ws/chat?matchId=demo` | A `history` frame followed by `chat` frames with room-specific message IDs |
+
+Use `wss://` on the live origin. A match cursor is the last contiguous event applied. Reconnect on close code `4008` with the updated cursor to continue a replay longer than 256 deliveries. On `4009`, fetch a fresh snapshot. Optional `&commentary=1&recaps=1` adds side messages that never advance the cursor. Both sockets are read-only.
+
+## Tests and release evidence
+
+`npm test` runs Vitest. `npm run check` also builds the Worker, React client and versioned offline shell. The [operations guide](docs/OPERATIONS.md) covers hosted inference, local smoke tests and release checks. See the [regression record](Krikbuzz-Release-Regression.md) for measured results and the [dated competition audit](Krikbuzz-Competition-Audit.md) for earlier findings and follow-up.
+
+<details>
+<summary>403 automated tests by suite</summary>
 
 | Test suite | Passed | What it checks |
 |---|---:|---|
 | [Match questions and request limits](tests/match-questions-and-request-limits.test.js) | 23 | Innings and result lookups, guarded paraphrases, refusals and bounded JSON input |
 | [Offline scorecard and recaps](tests/offline-scorecard-and-recaps.test.js) | 15 | Public scorecard storage, cache isolation, recap validation, short chases and WebSocket closure |
 | [Grounded AI](tests/grounded-ai.test.js) | 44 | Ask fixtures, commentary validation, cache reuse, malformed outputs, moderation and delayed responses with a model double |
-| [Chat](tests/chat.test.js) | 30 | Moderation fixtures, authorization, input limits, concurrent posting, recovery, retention and simulated hosted failures |
+| [Chat](tests/chat.test.js) | 41 | Moderation fixtures, authorization, input limits, concurrent posting, recovery, retention and simulated hosted failures |
 | [Predictions](tests/predictions.test.js) | 6 | Exact and adjacent scoring, boundaries and migration |
 | [Accounts](tests/accounts.test.js) | 10 | Registration and login, Worker-compatible hashing, private password material, sanitized failures, role enforcement, sessions and throttling |
 | [Recovery](tests/recovery.test.js) | 5 | Offline start, resume cursor, stale callbacks, invalid responses and retry |
@@ -51,255 +160,14 @@ The local build passed **388 tests** and both builds using Node.js 24.
 | [Health](tests/health.test.js) | 3 | HTTP 200 with the expected JSON, 405 for POST and 404 for an unknown route |
 | [AI benchmark](tests/ai-check.test.js) | 12 | Synthetic cases, answer keys, moderation labels, truncation and usage estimates |
 
-Run the scoring tests alone with `npm test -- tests/scoring.test.js`. The replay test saves the score at sequence 3 (10/0), applies events 4–8 and checks that the result matches uninterrupted processing (19/1 after 1.0 overs).
-
-The [AI benchmark](ai-check/README.md) is separate from the application. Run `node ai-check/run.mjs offline` to inspect sample data without calling a model. The optional live modes require a Cloudflare account and consume AI quota.
-
-## Check the persistent match API
-
-With `npm run dev` running, open `/api/matches` on the local origin. The first match request starts the clock. Reading the health endpoint alone leaves it idle. The home page still shows the connection check.
-
-In another terminal, substitute the origin Vite printed if the port differs.
-
-```sh
-node scripts/check-match.mjs http://localhost:5173
-```
-
-The script saves the demo state, makes no requests for 12 seconds, then compares a new snapshot with replay from the saved sequence. It reports the largest gap between returned balls. For a longer check close all viewers and pass `1200` as the second argument. A matching replay and a timely feed are separate checks.
-
-- `GET /api/matches` returns `{matches: [...]}`. Each entry includes `id`, `lastSeq`, the numeric score, formatted scoreboard, batting cards, phase, target and result.
-- `GET /api/matches/demo/balls?since=5` returns `{balls: [...]}` in ascending order starting at 6 if available. Omitting the cursor requests the full history. Use a recent cursor for routine checks.
-- Stop Vite and restart it in the same project with the same command. Verify that the last stored sequence and scores survive. A stopped local server produces no deliveries. Keep the ignored `.wrangler` directory for this test.
-
-## Simulate a match locally
-
-Run these from the repository root. The [demo](scripts/simulate-match.mjs) prints each delivery immediately, checks the final state against a replay and exits. No account or network connection is needed.
-
-```sh
-node scripts/simulate-match.mjs --example
-node scripts/simulate-match.mjs
-npm test -- tests/generator.test.js
-```
-
-The first command uses fixed draws for one over per team. Team A scores 9/0. Team B wins with a wide at 10/0 after five legal balls. The last line reads `TEAM_B_WON · 13 events · Replay verified`. The second command plays a random match with five overs per team. The [weights](ARCHITECTURE.md#weighted-delivery-generation) are synthetic. The third command runs the deterministic generator tests.
-
-### Read the batting cards
-
-The asterisk marks the player facing that delivery. Each innings ends with a table of runs, balls faced, fours, sixes and dismissals. In the fixed example, Asha Vora scores 3 and Mira Desai scores 5. One extra makes Ahmedabad Falcons' 9/0. Sara Kale scores 5 and Neha Rao scores 4. A wide wins the chase for Mumbai Strikers at 10/0.
-
-Run `npm test -- tests/batting.test.js` for the [strike rotation rules](ARCHITECTURE.md#batter-identity-and-strike-rotation), including a wicket on ball six. The rosters are fictional. The deployed page still shows the connection check.
-
-## Match lifecycle
-
-Run `npm test -- tests/match.test.js`. The default is five overs per side. A one-over test starts a chase of 10 after event 7. A wide wins the chase on event 13 at 10/0 after five legal balls. An explicit restart clears both scores and preserves the sequence so the next ball is event 14. See the [transition rules](ARCHITECTURE.md#match-lifecycle).
-
-## First acceptance example
-
-Five legal balls score 1, 0, 4, 0 and 1. A wide adds a run without finishing the over. The next legal ball scores two. A viewer who disconnects after event 5 needs both events 6 and 7.
-
-| Last event | Delivery | Score | Legal balls | Overs | Run rate |
-|---:|---|---:|---:|---:|---:|
-| 5 | Single | 6/0 | 5 | 0.5 | 7.20 |
-| 6 | Wide | 7/0 | 5 | 0.5 | 8.40 |
-| 7 | Two runs | 9/0 | 6 | 1.0 | 9.00 |
-
-**Reproduce the in-memory check.** From the repository root, start `node` and paste the following code. It uses the first seven delivery facts from the [offline fixtures](ai-check/cases.mjs). Exit with `.exit`.
-
-```js
-const { createScore, applyDelivery, getScoreboard } = require("./server/src/cricket/scoring.js");
-const { cases } = require("./ai-check/cases.mjs");
-const { deepStrictEqual } = require("node:assert/strict");
-const balls = cases.filter(c => c.task === "commentary").slice(0, 7).map(c => c.facts);
-const saved = balls.slice(0, 5).reduce(applyDelivery, createScore());
-deepStrictEqual(saved, { totalRuns: 6, wickets: 0, legalBalls: 5, lastSeq: 5 });
-const missed = balls.filter(ball => ball.seq > saved.lastSeq);
-const recovered = missed.reduce(applyDelivery, saved);
-deepStrictEqual(missed.map(ball => ball.seq), [6, 7]);
-deepStrictEqual(recovered, balls.reduce(applyDelivery, createScore()));
-deepStrictEqual(recovered, { totalRuns: 9, wickets: 0, legalBalls: 6, lastSeq: 7 });
-deepStrictEqual(getScoreboard(recovered), { score: "9/0", overs: "1.0", runRate: "9.00" });
-console.log(getScoreboard(recovered));
-```
-
-Expected output is `{ score: '9/0', overs: '1.0', runRate: '9.00' }`. The assertions throw if replay loses an event or produces a different state.
-
-**Local persistence check.** The SQLite test stores all seven events and retrieves 6 and 7 after a simulated restart. Public WebSocket recovery and settlement in bucket `6-10` are pending.
-
-## Feature status
-
-| ID | Capability | Status | Evidence or next check |
-|---|---|---|---|
-| Health | GET /api/health | Verified in production | HTTP 200, exact JSON response and incognito access verified |
-| M1 | Sign-up, login and roles | Local JWT, revocable sessions, fan and admin | Local tests cover the Worker-compatible hash; production auth failed at 600,000 iterations and must be reverified after credential migration |
-| M2 | Scoring and storage | Local SQLite, scheduled simulation and HTTP replay | Verify public cadence, restart recovery and the viewer scoreboard |
-| M3 | WebSocket delivery | Local 50-client and reconnect checks passed | 50 clients receive every live ball within one second, ordered reconnect |
-| M4 | Predictions and leaderboard | Verified locally | One pick per fan and over, lock on start, settle once |
-| M5 | Chat | Verified locally | Live messages, 5 per 10 seconds, abusive text blocked with 422 |
-| M6 | AI commentary and Ask | Hosted checks passed before the new innings lookup | Recheck all three Ask labels, moderation and commentary before release |
-| M7 | Mobile and accessibility | Local browser checks passed | Keyboard, responsive widths, offline recovery and automated accessibility checks. Manual screen-reader and device review pending |
-| Bonus | Innings summaries | Hosted recap verified locally by developer | Check the public recap on a completed innings |
-| Bonus | Offline scorecard | Verified locally in Chromium | Check installed app on a physical phone |
-| Bonus | Voice Ask | Simulated input, playback and denial recovery | Verify microphone and speech service on a supported device |
-
-
-## Offline scorecard, innings recaps and voice
-
-### Test the installable build
-
-Run `npm run check` then `npm run preview:pwa`. Use **http://localhost:4173/** on the same browser profile throughout. This previews the production client with the local Worker, local moderation and a separate database in `.wrangler/pwa`. Use the existing local setup for admin access. Create a test fan here if needed. The simulator must be running for new deliveries.
-
-1. Wait for **Scorecard available offline** under the score. The browser may offer Install or Add to Home Screen. Installation is optional.
-2. Wait for a few deliveries and note the event number. Use the browser network tools to go offline, then reload normally. Check the saved time, event, score, batting figures and target. In the second innings, both cards should appear. A first visit requires connectivity.
-3. Restore the network. A fresh snapshot replaces the read-only card and the socket resumes live updates. Try the installed app on a phone over HTTPS before submission. Localhost is for testing on the same device.
-4. After a build update, visit online, close all app tabs and reopen to activate the new worker. Clearing site data removes the saved card. A regular development server does not register the service worker.
-
-### Verify the next innings
-
-Under **Card**, each completed innings has a headline and three highlights. The scorebook version appears immediately. Workers AI selects and orders verified facts when available. The two most recently completed innings remain accessible with their own match identifiers across the demo loop. Existing history from before this upgrade is not backfilled.
-
-For a local check run `npm run check:recap -- http://localhost:4173` in another terminal. For real inference start `npm run dev:ai` on the usual development port, then run `npm run check:recap -- --hosted`. The script waits up to 150 seconds for a newly completed innings, checks the closing ball, and requires three distinct highlights. Hosted mode also requires the Workers AI label. For a different port, put the origin before `--hosted`. The simulator must be advancing. Monitor Cloudflare usage because hosted mode requests one additional selection per innings, even with no viewers.
-
-### Voice Ask
-
-Sign in and open **Ask**. Where supported, press **Voice input**, allow microphone access and say “Who is the top scorer?” Review or edit the transcript and press **Ask**. **Read answer** speaks the returned answer. Recognition and playback support vary independently. English (India) is requested. The browser may send audio or text to a speech service. The app sends only the submitted question to the existing Ask API. No recording is saved by the app. Typing remains available when speech is absent or denied.
-
-## Using the match centre
-
-The compact score and six section links stay visible in portrait view. **Score** shows the match, **Balls** filters the timeline, **Card** shows batting figures and **Picks** includes the leaderboard. **Ask** and **Chat** keep separate inputs. Each sign-in prompt opens the same account dialog.
-
-### Local acceptance checks
-
-1. Run `npm run dev`. Check the match at phone and desktop widths. The page should fit without horizontal scrolling. Confirm the score remains readable and each shortcut takes focus to its section.
-2. Use Tab to reach **Skip to match** and press Enter. From an account prompt, use Tab and Shift+Tab inside the dialog, then Escape to return. Try the timeline filters with the keyboard. A filter with no results should explain why it is empty.
-3. Sign in as a fan. Type an unsent message and question, then enable Offline in browser network tools. The last score should stay visible. Picks and sending should be disabled. Restore the network and wait for Live. Check both drafts and compare the event number with a second window. Drafts live only in the open page.
-4. Block the match listing request on initial load and unblock it before selecting **Retry now**. Separately fail the leaderboard and Ask requests. Use **Retry standings** or **Retry question** after restoring access. Check history before resending any unconfirmed chat message or pick.
-5. Enable reduced motion and verify the loading placeholder is still. With a screen reader, check the match status, table column names, striker, dialog name, chat and answer announcements. Record results on a real device before submission.
-
-Local Chromium checks covered 320, 375, 390, 430, 768, 801, 960, 1024 and 1280 CSS pixels. Automated axe-core scans covered selected guest, signed-in, loading, dialog and error states. These checks do not establish full WCAG conformance.
-
-## Commentary and Ask the match
-
-The score panel shows **Live commentary** above the over chips. It uses the batter who faced that delivery, even after a change of strike or innings. On supported browsers **Listen** reads the current line and then new live balls. Late edits do not trigger speech again. New deliveries can interrupt a long line. Reconnecting or using Ask voice stops playback. Browser speech services may process this public text remotely.
-
-The timeline shows one line per delivery. **Scorebook** means the server rendered the event directly. **Workers AI** means the server validated the generated line for that delivery or reused a verified line for identical facts. Scores continue even when inference is slow.
-
-Sign in and ask “Which innings is on going now ?”, “Which team is batting?”, “Who won the match?”, “Who is the top scorer?”, “What is the score in the first innings?”, “How many extras?” or “What happened on the last ball?”. Other supported topics include wickets, overs, run rate, boundaries, striker and target. Top scorer includes both teams in this match unless an innings is specified. Other statistics default to the current innings. The answer identifies the match and event used. An unavailable fact or unrecognized phrasing receives a refusal. Try “Who will win?” or “Invent a score of 999/0.”
-
-### Local checks
-
-Use the existing local account setup and a running simulator. Keep Terminal 1 open. Substitute the origin Vite prints if it changes. The local smoke check creates a synthetic fan and four approved chat messages in local storage, then signs out. It sends no real credentials to the model.
-
-| Mode | Terminal 1 | Terminal 2 |
-|---|---|---|
-| Offline with local moderation and no legacy chat credentials | `npm run dev` | `npm run check:ai` |
-| Local app using real Workers AI | `npm run dev:ai` | `npm run check:ai -- --hosted` |
-| Example for another port in hosted mode | `npm run dev:ai -- --port 5174` | `npm run check:ai -- http://localhost:5174 --hosted` |
-
-Stop the previous Vite process before changing modes. For hosted mode, check `npx wrangler whoami` and use `npx wrangler login` if needed. Hosted dev and the production build use the **AI** binding through the Cloudflare Vite plugin. They send delivery facts, supported question text and locally accepted chat text to Workers AI and consume account quota. Use synthetic data, monitor usage and stay on the free plan. No separate AI key is needed for this binding. Verify `env.AI` in the dry run before deploying. A passing offline run alone cannot demonstrate live model behaviour.
-
-The hosted smoke check requires Workers AI labels on the score, top-scorer and innings questions, a match reaction, three variants of “How are you” and three consecutive commentary lines. It also checks an anonymous request, refusals and a locally blocked insult. A cached verified line can satisfy the commentary check. Confirm fresh calls on the account dashboard. A missing label, unavailable provider or paused simulator can cause the strict check to fail.
-
-The model classifies a question. The server supplies the facts. For supported direct questions, a model failure still gives a **Scorebook** answer. Other narrowly screened paraphrases, such as “Can I get a quick update on the score?”, need a matching model label. Unsupported details, future outcomes and uncertain paraphrases receive a refusal.
-
-## Fan chat
-
-The room is public to read. Sign in with a fan account to post one line of up to 280 characters. Sign out before switching roles. Only the latest 50 approved messages are retained for the demo room across match cycles. Pausing the simulation does not pause chat.
-
-1. Start Vite. Open a regular and a private browser window. Create a fan account in each. Send a message and check it appears once in both windows.
-2. Try a personal insult. Expect HTTP 422 and no new history entry. A rejected moderation attempt uses a rate-limit slot.
-3. After ten quiet seconds send six quick messages from one fan. The sixth returns 429 with Retry-After. Another fan can still post.
-4. Reload to recover recent messages. To run just the automated chat checks, use `npm test -- tests/chat.test.js`.
-
-Local moderation runs by default with no new credentials or model calls. It combines text rules with a small naive Bayes classifier trained on synthetic phrases. False positives and misses are possible, particularly for unseen languages and disguised abuse. The 24 sample cases are regression checks, not an independent accuracy estimate.
-
-In hosted dev and production the AI binding reviews locally accepted chat before publication. A block returns 422. A timeout, malformed verdict or service failure withholds the message with 503. The older `CHAT_AI_ACCOUNT` and `CHAT_AI_TOKEN` pair is optional for REST-only moderation when the binding is absent. Leave both unset for fully offline development.
-
-## Predictions
-
-Sign in as a fan. Pick a runs bucket for the displayed innings and over before the first delivery, including a wide or no-ball. Picks are final. Each completed over awards 10 points for the exact bucket, 3 for either adjacent bucket and 0 for a two-bucket miss. Runs include extras. An unfinished or unplayed over is void. The partial-over assumptions await confirmation against the brief.
-
-The top 10 reset each demo cycle. Tie order uses display name then user ID. Use a second tab to watch live updates. Reload to verify that My picks survives. The admin can accelerate testing in a separate browser profile.
-
-- POST /api/matches/demo/predictions with a fan Bearer token and JSON `{"innings":1,"over":2,"bucket":"6-10"}`. Use the current next target. The UI includes cycle to reject stale picks. Expect 201 on success, 400 for invalid input, 401 for missing credentials, 403 for an admin or 409 for a duplicate or closed target.
-- GET /api/matches/demo/leaderboard returns cycle, next, leaderboard and mine. Only an authenticated viewer receives their own picks.
-
-## Test logins
-
-| Role | Access in this revision | Verification to add |
-|---|---|---|
-| Viewer | Open the local URL without signing in | Verify the deployed scoreboard. |
-| Fan | Sign in → Create fan account. Use a unique test email and a 10–128 character password. | Sign out and sign in again. No admin controls should appear. |
-| Admin | Use `admin@krikbuzz.invalid` and the password printed by local setup. | Select Admin controls → Simulate one ball. Check the recorded event ID in the timeline. |
-
-Only publish intentionally public, disposable demo credentials scoped to synthetic data. Keep all real passwords, signing secrets, tokens and infrastructure credentials out of Git.
-
-## Target public contract
-
-The [Worker](server/src/index.js) implements health, match listing, ball history, the demo socket, authentication, admin simulation, predictions, standings, fan chat and Ask. Only health has been verified publicly.
-
-| Transport and path | Input or guarantee |
-|---|---|
-| `GET /api/health` | `{"status":"ok"}` |
-| `POST /api/auth/signup` | `{email,password,name}` returns `{token,user}` |
-| `POST /api/auth/login` | `{email,password}` returns `{token,user}`. Use Bearer authentication. |
-| `GET /api/auth/me` | Bearer token returns `{user}`. |
-| `POST /api/auth/logout` | Revoke the current Bearer session. |
-| `GET /api/matches` | Includes match ID `demo` and the latest 80 events in `recent`. |
-| `GET /api/matches/:id/balls?since=<seq>` | `{"balls":[...]}` containing every ball strictly after the cursor, ascending |
-| `/ws?matchId=<id>&since=<seq>` | WebSocket. Each delivery is a JSON message with `"type":"ball"` and increasing integer `seq`. |
-| `POST /api/matches/:id/predictions` | `{innings,over,bucket}` with string bucket `0-5`, `6-10` or `11+` |
-| `GET /api/matches/:id/leaderboard` | Return standings. Also update the UI live. |
-| `GET /api/matches/demo/chat` | Public `{messages}` ordered by message ID. |
-| `POST /api/matches/demo/chat` | Fan Bearer token and JSON `{text}`. Returns 201 with `{message}`, 422 for abuse or 429 for excess attempts. |
-| `/ws/chat?matchId=demo` | Read-only WebSocket. A history frame followed by chat frames. |
-| `GET /api/matches/demo/recaps` | Public `{recaps}` ordered newest first. Opt into live recap frames with `&recaps=1` on the match socket. |
-| `POST /api/matches/:id/ask` | Bearer token and JSON `{question}` (1–240 characters). Returns `{answer,mode,source}`. Unsupported questions return 200 and `mode: "refused"`. Ten requests per account per minute, then 429. |
-| `POST /api/matches/:id/simulate` | Admin Bearer token only. No body required. Generates and commits one delivery, returns `{ball}` and reschedules the next alarm. |
-
-## Deployment
-
-The API and static assets share one origin on Cloudflare Workers. Deployment is manual. A GitHub push does not deploy the application. Use a Cloudflare account and the Wrangler CLI installed by `npm ci`.
-
-```sh
-npx wrangler whoami
-npx wrangler secret list
-npm run check
-npm run check:capacity
-npm run check:release
-```
-
-Sign in with `npx wrangler login` if needed. Check the target account, Worker name and existing secret **names** privately. A failed listing is not proof that no secrets exist. The capacity estimate runs locally. The release check screens indexed paths, local Git history paths, build bindings and known secret values, then performs a Wrangler dry run. It cannot certify history contents or remote settings. Confirm the redirected configuration uses `dist/krikbuzz_live/wrangler.json`, assets use `dist/client` and the AI and three Durable Object bindings are present.
-
-**First release only.** If all four account secrets are absent, run `npm run prepare:secrets` in a private terminal. Save the admin password immediately in a password manager. The command creates a fresh JSON file at `%USERPROFILE%\.krikbuzz-live\worker-secrets.json` on Windows, never overwrites a file and uploads nothing. It contains `JWT_SECRET`, `ADMIN_EMAIL`, `ADMIN_SALT` and `ADMIN_HASH`. It does not contain the admin password. Restrict access to your user account and keep it outside Git. Keep local credentials separate. No extra chat token is required with the AI binding. Rerun `npm run check:release`. For an existing deployment with a partial set of keys, reconcile those keys privately first. Do not silently rotate existing secrets.
-
-**Existing deployment authentication recovery (manual).** After reviewing this change, use an interactive terminal at the repository root and run `npm run migrate:production-credentials`. The script reads `%USERPROFILE%\.krikbuzz-live\worker-secrets.json` without printing it. Enter the current admin password unchanged to preserve it, or enter a new password twice to rotate it; input is hidden. It generates a fresh salt and 100,000-iteration PBKDF2-SHA-256 verifier, updates only `ADMIN_SALT` and `ADMIN_HASH`, and preserves `JWT_SECRET` and `ADMIN_EMAIL`. It does not change Cloudflare or fan records. Do not use the first-release setup command for this migration. A 600,000-iteration administrator verifier must be replaced because the deployed runtime cannot verify it. Existing fan rows are retained, but there is no iteration metadata or reset flow: accounts with 600,000-iteration hashes cannot log in under the new configuration until an explicit reset/migration path is provided. Do not delete the Accounts Durable Object database.
-
-From Windows Command Prompt at the repository root, the reviewed recovery sequence is:
-
-```cmd
-npm run check
-npm run migrate:production-credentials
-npm run check:release
-npx wrangler whoami
-set "JWT_SECRET="
-set "ADMIN_EMAIL="
-set "ADMIN_HASH="
-set "ADMIN_SALT="
-npx wrangler deploy --secrets-file "%USERPROFILE%\.krikbuzz-live\worker-secrets.json"
-```
-
-The credential migration changes only the private local file; deployment uploads its account secrets with the Worker version. `check:release` must pass before deployment. `whoami` and the Worker name must identify the intended Cloudflare account. Clear any same-named environment variables in this Command Prompt so they cannot override values from the secrets file. The final command is a production operation and must be run only with explicit approval. Do not run `wrangler secret put` separately for this fix: deploy `--secrets-file` applies the changed verifier with the code and leaves the unchanged JWT secret/email available. Record the prior version and inspect migration compatibility before rollback. Never publish the whole dist folder.
-
-Afterward, verify the health endpoint, administrator login (existing or rotated password), wrong-password rejection, fan signup, fan login and session logout in a private browser. Confirm no hash, salt, token or stack trace is returned to the browser. Check Wrangler tail for absence of PBKDF2 `NotSupportedError` messages and monitor CPU/runtime errors. This is hosted verification; passing local tests and a Wrangler dry run do not prove production CPU capacity.
-
-### Production verification
-
-- Open the application in an incognito window and confirm that the **Live** event number advances.
-- Check that `GET /api/health` returns HTTP 200 and `{"status":"ok"}`.
-- Check that `POST /api/health` returns 405 and an unknown API route returns 404.
-- After deploying the match API, **initialize the simulator** by running `node scripts/check-match.mjs https://YOUR-WORKER.workers.dev` with your own origin. Verify the binding, alarm activity and account usage. The simulator keeps scheduling new balls after viewers leave.
+</details>
 
 ## AI usage log
+
+These development notes record AI assistance, developer review and verification at the time of each entry. Earlier open items remain visible for traceability. The [release follow-up](Krikbuzz-Release-Regression.md#release-follow-up) records later outcomes.
+
+<details>
+<summary>Development history and verification</summary>
 
 | Date and tool | Task and reason | Suggestion | Review and edits | Verification and remaining limits |
 |---|---|---|---|---|
@@ -324,16 +192,11 @@ Afterward, verify the health endpoint, administrator login (existing or rotated 
 | 25 Dec · ChatGPT / Codex | Improve phone layout, keyboard access and recovery | Add section links, context-specific retries, connection status and in-memory draft retention | Keep the confirmed cursor through outages and avoid automatic resubmission. Developer review pending. | 347 tests, both builds, local Chromium, axe-core and 50-viewer replay checks passed. Public verification and human screen-reader review pending. |
 | 25 Dec · ChatGPT / Codex | Offline scorecard, innings recaps and optional speech | Cache the public shell, save only scorecard fields and let the model select three verified facts | Handled immediate microphone denial and acknowledged peer close frames after Wrangler stalled on reconnect. Developer review pending. | Local offline reload, new offline tab, recovery and recap replay passed. Model selection and speech were simulated. The developer later verified the hosted recap. Physical device testing remains open. |
 | 26 Dec · ChatGPT / Codex | Investigate refused innings questions, hidden commentary and release readiness | Add phase and result, guarded model routing, a visible ticker with optional speech, bounded JSON and release checks | Replace repeated public reads with WebSocket standings and refresh private picks on settlement. Developer review pending. | Local suite, browser checks with simulated audio and dry run passed. Hosted rerun, real audio and public checks pending. |
+| 26 Dec · ChatGPT / Codex | Diagnose production authentication and review the repository | Align password derivation with the deployed runtime and use descriptive test names | Developer migrated the administrator verifier, preserved the signing secret and deployed the correction | Developer reported 392 tests and ten production authentication checks passed. Legacy fan hashes still need a separate reset path. |
 | 27 Dec · ChatGPT / Codex | Investigate chat 503s for greetings with a question mark | Separate chat text from model instructions and log only failure categories | Keep strict moderation and add greeting checks. Developer review pending. | The developer reported that the question forms returned 503. The original provider response is unknown. Hosted retesting pending. |
+| 27 Dec · ChatGPT / Codex | Investigate variable WebSocket delays and verify recovery | Measure all 50 viewers, keep the strict deadline and compare replay with HTTP history | Developer repeated checks on another network. Kept earlier slow runs in the evidence. | Results varied by connection. Clock differences and the cause of the slowest observations remain unresolved. |
+| 27 Dec · ChatGPT / Codex | Follow up on greeting moderation and accessibility | Check punctuation variants and name the compact match summary | Developer tested the original account in production and committed the landmark in 187a877 | Hosted local checks accepted the greeting variants. Test 2 could publish again in production. |
+| 27 Dec · ChatGPT / Codex | Refine the account dialogs and feedback during slow requests | Preview a pick locally, restore failed chat drafts and keep settlement and moderation on the server | Developer reported UI01–UI15 passed, pushed 9d71c04 and deployed the rebuilt client | 403 tests and release dry run passed. Live assets include the named region and new account controls. |
+| 27 Dec · ChatGPT / Codex | Reconcile release evidence and prepare documentation | Check the live assets and replay, document the API, object ownership and failure paths | Documentation prepared for developer review | Public health, snapshot, HTTP replay and a single reconnecting WebSocket checked. No production form submissions or hosted AI smoke tests during the documentation review. |
 
-## Reproduce the 50-viewer check
-
-Ensure the simulator is running using **Admin controls → Start / resume** if paused. Wait until the event number advances. Keep `npm run dev` running. In another terminal run `node scripts/check-sockets.mjs http://localhost:5173` with the origin printed by Vite. Node 24 includes the WebSocket client. The script exits with an error on a timeout, out-of-order ball, duplicate, payload mismatch or live delay outside [0, 1000) ms. It measures the interval from generation to receipt on one machine. Remote clocks can differ.
-
-All 50 viewers first receive three measured live events each. One disconnects for two events and resumes from its saved cursor. The script compares every viewer with persisted HTTP history through the next live ball. Replay time is excluded from live latency.
-
-## Known limitations
-
-- Public match deployment and production verification of accounts, chat and Workers AI remain pending.
-- Public latency, sustained traffic, password hashing CPU cost and free-tier capacity need deployment tests. The snapshot covers a maximum of 80 recent deliveries. Older balls are available via HTTP history.
-- Confirm over numbering and partial-over settlement against the competition brief before submission.
+</details>

@@ -71,3 +71,20 @@ npm run check:sockets -- %SITE%
 - Confirm the original greeting from Test 2 in production. Record the response status and whether a second browser saw the message once.
 - Review the competition brief and update outdated health-only deployment statements in the README and architecture notes. Retain the dated development record.
 - After any release, verify the actual deployed build and record its new Worker version.
+
+## Release follow-up
+
+**27 December 2026 · [9d71c04](https://github.com/MrAhmed0702/krikbuzz-live/commit/9d71c04e808fd62967a226d97545163881c5fe47)**
+
+The observations above describe the earlier revision. The developer subsequently confirmed Test 2 could publish the greeting in production. Commit `187a877` included the named Match summary region. The developer then reported UI01–UI15 passed, pushed the account and interface changes and rebuilt before deploying. The 15 UI scenarios are a separate regression pass and can overlap earlier checks.
+
+| Check | Result and source |
+|---|---|
+| Developer release log | 403 tests in 15 suites, both builds and release dry run passed. Wrangler reported Worker version `b34c5bc6-d50f-4d39-8058-ebd321f68b44`, 5 ms startup and 26.42 KiB compressed Worker upload. |
+| Public assets | The live HTML and service worker referenced `index-CbjaFEAA.js` and `index-CJf4xVWQ.css`. Shell version `4e93248d9e9edb42` matched the developer build. The JavaScript contained the Match summary landmark and updated account controls. |
+| Public HTTP | Health returned HTTP 200 with status ok. The 12-second check recovered six events after #15168 through #15174. Largest observed gap was 2,801 ms. The reconstructed match matched the snapshot. |
+| Single public socket | From cursor #15173, events #15174–15176 replayed before ready. Live event #15177 followed. All four payloads matched HTTP history. |
+| Isolated UI review | Chromium exercised account and error scenarios with simulated responses, including pick rejection and failed chat restoration. Local PWA reload, offline reopening and reconnection passed. Automated contrast assessment was incomplete. |
+| Local socket check | 50 viewers × 3 measured deliveries, maximum 23 ms, with recovery matching history. The public 50-viewer samples above belong to the earlier release. |
+
+The follow-up did not repeat production writes, a production 50-viewer run or a full Git history content scan. The earlier latency caveat remains relevant.

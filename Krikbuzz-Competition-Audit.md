@@ -62,3 +62,9 @@ document.querySelector('[role="region"][aria-label="Match summary"]') !== null
 Krikbuzz Live lets fans follow every ball, recover missed play, predict overs and chat during a simulated cricket match.  
 React, Cloudflare Workers, Durable Objects and SQLite power the live feed. Workers AI helps with commentary, grounded answers and moderation.  
 Next I would test distributed WebSocket delivery and measure reconnect performance under larger traffic spikes.
+
+## Follow-up after the review
+
+**27 December 2026 · Application revision 9d71c04.** The hold decision above described revision 187a877. A subsequent build and deployment aligned the public assets with the UI release. See the [release follow-up](Krikbuzz-Release-Regression.md#release-follow-up) for the Worker version, bundle identifiers and replay evidence. The [README](README.md) and [architecture guide](ARCHITECTURE.md) now describe the deployed match centre.
+
+Before submitting, confirm evaluator access in a fresh private window, complete the private review of Git history and check the portal's current requirements. Preserve the earlier slow-network observations. The portal declaration and submission remain with the developer.
